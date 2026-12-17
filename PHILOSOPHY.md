@@ -41,14 +41,22 @@ The human must see what the model sees, with no hidden bookkeeping.
 - `/todos` opens the full current-branch list for inspection.
 - Display truncates long lists and text instead of growing without bound.
 
-### 5. Code size and UI surface must earn their keep
+### 5. Main agent only
+
+A todo list is an operator-visible control surface, not child-agent bookkeeping.
+
+- Child/subagent processes (`PI_SUBAGENT_CHILD=1`) do not register the extension.
+- The tool, `/todos` command and widget require the visible main session (`hasUI` in `tui` or `rpc` mode).
+- Child sessions that can load extensions receive an explicit error from `todo` and cannot mutate main state.
+
+### 6. Code size and UI surface must earn their keep
 
 - One reducer file, one small UI file, one extension entry.
 - No background timers, daemons, watchers or external storage.
 - Keep the widget and `/todos` components simple and cache only rendered lines per width.
 - Add features only when they improve task tracking, not because a todo app usually has them.
 
-### 6. Fail cleanly and keep history usable
+### 7. Fail cleanly and keep history usable
 
 - Every `todo` result writes a state snapshot, including failed actions, so branch replay remains deterministic.
 - Errors explain what was missing or unknown and preserve the previous list.

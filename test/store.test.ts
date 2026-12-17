@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { isChildProcess, isMainAgentContext } from "../src/guard.ts";
 import { applyAction, emptyState, normalizeTodo, reconstructState } from "../src/store.ts";
 
 test("add, start, update and clear keep one in-progress item", () => {
@@ -69,4 +70,14 @@ test("failed and malformed history entries do not corrupt reconstruction", () =>
 	const state = reconstructState(entries);
 	assert.deepEqual(state.todos, [{ id: 2, text: "ok", status: "completed" }]);
 	assert.equal(state.nextId, 4);
+});
+
+test("guard admits only visible main sessions and blocks child processes", () => {
+	assert.equal(isMainAgentContext({ hasUI: true, mode: "tui" }), true);
+	assert.equal(isMainAgentContext({ hasUI: true, mode: "rpc" }), true);
+	assert.equal(isMainAgentContext({ hasUI: false, mode: "tui" }), false);
+	assert.equal(isMainAgentContext({ hasUI: true, mode: "print" }), false);
+	assert.equal(isMainAgentContext({ hasUI: false, mode: "print" }), false);
+	assert.equal(isChildProcess({ PI_SUBAGENT_CHILD: "1" }), true);
+	assert.equal(isChildProcess({}), false);
 });

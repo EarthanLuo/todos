@@ -1,6 +1,7 @@
 import { Type } from "typebox";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
+import { isChildProcess, isMainAgentContext } from "./src/guard.ts";
 import { applyAction, emptyState, normalizeTodo, reconstructState } from "./src/store.ts";
 import type { Todo, TodoActionName, TodoDetails, TodoParams, TodoState } from "./src/types.ts";
 import { formatTodoBody, statusGlyph, TodoListComponent, TodoWidget, type TodoTheme } from "./src/ui.ts";
@@ -47,6 +48,8 @@ function detailsFor(action: TodoActionName, result: ReturnType<typeof applyActio
 }
 
 export default function registerTodoExtension(pi: ExtensionAPI): void {
+	// Subagent/runner processes must not expose or write the todo UI.
+	if (isChildProcess()) return;
 	let state: TodoState = emptyState();
 	let lastTuiContext: ExtensionContext | undefined;
 	const stateListeners = new Set<() => void>();
@@ -84,6 +87,7 @@ export default function registerTodoExtension(pi: ExtensionAPI): void {
 	};
 
 	const reconstruct = (ctx: ExtensionContext): void => {
+		if (!isMainAgentContext(ctx)) return;
 		tuiContext(ctx);
 		setState(reconstructState(ctx.sessionManager.getBranch()), ctx);
 	};
@@ -106,6 +110,13 @@ export default function registerTodoExtension(pi: ExtensionAPI): void {
 
 		async execute(_toolCallId, rawParams, _signal, _onUpdate, ctx) {
 			const params = rawParams as TodoParams;
+			if (!isMainAgentContext(ctx)) {
+				return {
+					content: [{ type: "text", text: "Error: todo is available only to the main agent, not child or subagent sessions." }],
+					details: { action: params.action, todos: [], nextId: 1, error: "main agent only" },
+					isError: true,
+				};
+			}
 			const result = applyAction(state, params);
 			setState(result.state, ctx);
 			return {
@@ -160,8 +171,8 @@ export default function registerTodoExtension(pi: ExtensionAPI): void {
 	pi.registerCommand("todos", {
 		description: "Show all todos on the current branch",
 		handler: async (_args, ctx) => {
-			if (ctx.mode !== "tui") {
-				ctx.ui.notify("/todos requires interactive mode", "error");
+			if (!isMainAgentContext(ctx) || ctx.mode !== "tui") {
+				ctx.ui.notify("/todos is available only in the main interactive session", "error");
 				return;
 			}
 			await ctx.ui.custom<void>((tui, theme, _kb, done) => new TodoListComponent(

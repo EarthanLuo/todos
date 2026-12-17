@@ -10,6 +10,7 @@ Minimal session-native todo list extension for Pi. See [PHILOSOPHY.md](PHILOSOPH
 - state is reconstructed from `todo` tool result snapshots on the current session branch, so branching and resume stay correct
 - live TUI widget below the editor with progress, current item and bounded list
 - `/todos` command opens the full list for the current branch
+- main-agent only: child/subagent sessions cannot use the tool, command or widget (process guard plus `hasUI` tui/rpc guard)
 - no files, database, timers, daemons or external state
 
 ## Files
