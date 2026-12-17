@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { applyAction, emptyState, normalizeTodo, reconstructState } from "../src/store.ts";
+
+test("add, start, update and clear keep one in-progress item", () => {
+	let state = emptyState();
+	let result = applyAction(state, { action: "add", text: "inspect\n code", activeForm: "inspecting" });
+	assert.equal(result.ok, true);
+	state = result.state;
+	assert.equal(state.todos[0]!.text, "inspect code");
+	assert.equal(state.todos[0]!.id, 1);
+	result = applyAction(state, { action: "add", text: "write tests" });
+	state = result.state;
+	assert.equal(state.nextId, 3);
+	result = applyAction(state, { action: "start", id: 1 });
+	state = result.state;
+	assert.equal(state.todos[0]!.status, "in_progress");
+	result = applyAction(state, { action: "start", id: 2 });
+	state = result.state;
+	assert.equal(state.todos[0]!.status, "pending");
+	assert.equal(state.todos[1]!.status, "in_progress");
+	result = applyAction(state, { action: "update", id: 1, status: "completed" });
+	state = result.state;
+	assert.equal(state.todos[0]!.status, "completed");
+	result = applyAction(state, { action: "toggle", id: 2 });
+	state = result.state;
+	assert.equal(state.todos[1]!.status, "completed");
+	result = applyAction(state, { action: "clear" });
+	assert.equal(result.ok, true);
+	assert.deepEqual(result.state, { todos: [], nextId: 1 });
+});
+
+test("invalid actions fail closed without mutating input state", () => {
+	const state = applyAction(emptyState(), { action: "add", text: "one" }).state;
+	const missingText = applyAction(state, { action: "add" });
+	assert.equal(missingText.ok, false);
+	assert.equal(missingText.state, state);
+	const missingId = applyAction(state, { action: "start" });
+	assert.equal(missingId.ok, false);
+	const unknown = applyAction(state, { action: "update", id: 99, status: "completed" });
+	assert.equal(unknown.ok, false);
+	assert.match(unknown.message, /not found/);
+	const badUpdate = applyAction(state, { action: "update", id: 1 });
+	assert.equal(badUpdate.ok, false);
+	const tooLong = applyAction(state, { action: "add", text: "x".repeat(501) });
+	assert.equal(tooLong.ok, false);
+	assert.match(tooLong.message, /exceeds 500/);
+});
+
+test("normalizes legacy done records and reconstructs latest branch snapshot", () => {
+	const legacy = normalizeTodo({ id: 1, text: "old\titem\n", status: undefined, done: true });
+	assert.deepEqual(legacy, { id: 1, text: "old item", status: "completed" });
+	const state = applyAction(emptyState(), { action: "add", text: "one" }).state;
+	const entries = [
+		{ type: "message", message: { role: "toolResult", toolName: "todo", details: { action: "add", todos: [{ id: 1, text: "one", done: true }], nextId: 2 } } },
+		{ type: "message", message: { role: "assistant" } },
+		{ type: "message", message: { role: "toolResult", toolName: "other", details: { todos: [] } } },
+		{ type: "message", message: { role: "toolResult", toolName: "todo", details: { action: "add", todos: state.todos, nextId: state.nextId } } },
+	];
+	const reconstructed = reconstructState(entries);
+	assert.deepEqual(reconstructed, state);
+});
+
+test("failed and malformed history entries do not corrupt reconstruction", () => {
+	const entries = [
+		{ type: "message", message: { role: "toolResult", toolName: "todo", details: { action: "add", todos: [{ id: 2, text: "ok", status: "done" }, { id: "bad", text: "skip" }], nextId: 4 } } },
+		{ type: "message", message: { role: "toolResult", toolName: "todo", details: { action: "add", todos: "not-an-array", nextId: 9 } } },
+	];
+	const state = reconstructState(entries);
+	assert.deepEqual(state.todos, [{ id: 2, text: "ok", status: "completed" }]);
+	assert.equal(state.nextId, 4);
+});

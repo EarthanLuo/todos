@@ -1,0 +1,149 @@
+import { Type } from "typebox";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { Text } from "@earendil-works/pi-tui";
+import { applyAction, emptyState, normalizeTodo, reconstructState } from "./src/store.ts";
+import type { Todo, TodoActionName, TodoDetails, TodoParams, TodoState } from "./src/types.ts";
+import { formatTodoBody, statusGlyph, TodoListComponent, TodoWidget, type TodoTheme } from "./src/ui.ts";
+
+const WIDGET_KEY = "todo-widget";
+
+const TodoParamsSchema = Type.Object({
+	action: Type.String({
+		enum: ["list", "add", "start", "update", "toggle", "clear"],
+		description: "list, add, start, update, toggle or clear",
+	}),
+	text: Type.Optional(Type.String({ description: "Todo text (for add)" })),
+	id: Type.Optional(Type.Number({ description: "Todo ID (for start/update/toggle)" })),
+	status: Type.Optional(Type.String({
+		enum: ["pending", "in_progress", "completed", "done"],
+		description: "New status (for update). 'done' is accepted as 'completed'.",
+	})),
+	activeForm: Type.Optional(Type.String({ description: "Short present-continuous label shown while in progress" })),
+}, { additionalProperties: false });
+
+function trimForDisplay(text: string, max: number): string {
+	const normalized = text.replace(/\s+/g, " ").trim();
+	return normalized.length <= max ? normalized : `${normalized.slice(0, max - 1)}…`;
+}
+
+function renderListText(todos: readonly Todo[], theme: TodoTheme, expanded: boolean): string {
+	if (todos.length === 0) return theme.fg("dim", "No todos");
+	let text = theme.fg("muted", `${todos.length} todo(s):`);
+	const display = expanded ? todos : todos.slice(0, 5);
+	for (const todo of display) {
+		text += `\n${statusGlyph(todo, theme)} ${theme.fg("accent", `#${todo.id}`)} ${formatTodoBody(todo, theme)}`;
+	}
+	if (!expanded && todos.length > 5) text += `\n${theme.fg("dim", `... ${todos.length - 5} more`)}`;
+	return text;
+}
+
+function detailsFor(action: TodoActionName, result: ReturnType<typeof applyAction>): TodoDetails {
+	return {
+		action,
+		todos: result.state.todos.map((todo) => ({ ...todo })),
+		nextId: result.state.nextId,
+		...(result.error ? { error: result.error } : {}),
+	};
+}
+
+export default function registerTodoExtension(pi: ExtensionAPI): void {
+	let state: TodoState = emptyState();
+
+	const syncWidget = (ctx: ExtensionContext): void => {
+		if (ctx.mode !== "tui") return;
+		if (state.todos.length === 0) {
+			ctx.ui.setWidget(WIDGET_KEY, undefined, { placement: "belowEditor" });
+			return;
+		}
+		const snapshot = state.todos.map((todo) => ({ ...todo }));
+		ctx.ui.setWidget(WIDGET_KEY, (_tui, theme) => new TodoWidget(snapshot, theme as unknown as TodoTheme), {
+			placement: "belowEditor",
+		});
+	};
+
+	const reconstruct = (ctx: ExtensionContext): void => {
+		state = reconstructState(ctx.sessionManager.getBranch());
+		syncWidget(ctx);
+	};
+
+	pi.on("session_start", async (_event, ctx) => reconstruct(ctx));
+	pi.on("session_tree", async (_event, ctx) => reconstruct(ctx));
+
+	pi.registerTool({
+		name: "todo",
+		label: "Todo",
+		description:
+			"Manage a session todo list. Actions: list, add (text, optional activeForm), start (id, optional activeForm), update (id, status: pending|in_progress|completed, optional activeForm), toggle (id), clear",
+		promptSnippet: "Manage a session todo list for planning and tracking tasks",
+		promptGuidelines: [
+			"Use the todo tool to break multi-step work into tasks. Keep the list current while you work: mark the current task in_progress before starting it (start or update), and mark each item completed immediately after it is done (update with status completed, or toggle). Before sending your final reply, verify every finished task is marked completed and none is left pending or in_progress.",
+		],
+		executionMode: "sequential",
+		parameters: TodoParamsSchema,
+
+		async execute(_toolCallId, rawParams, _signal, _onUpdate, ctx) {
+			const params = rawParams as TodoParams;
+			const result = applyAction(state, params);
+			state = result.state;
+			syncWidget(ctx);
+			return {
+				content: [{ type: "text", text: result.message }],
+				details: detailsFor(params.action, result),
+				...(result.ok ? {} : { isError: true }),
+			};
+		},
+
+		renderCall(args, theme) {
+			let text = theme.fg("toolTitle", theme.bold("todo ")) + theme.fg("muted", String(args.action ?? ""));
+			if (args.text) text += ` ${theme.fg("dim", `"${trimForDisplay(String(args.text), 60)}"`)}`;
+			if (args.id !== undefined) text += ` ${theme.fg("accent", `#${args.id}`)}`;
+			return new Text(text, 0, 0);
+		},
+
+		renderResult(result, { expanded }, theme) {
+			const details = result.details as TodoDetails | undefined;
+			if (!details) {
+				const first = result.content[0];
+				return new Text(first?.type === "text" ? first.text : "", 0, 0);
+			}
+			if (details.error) return new Text(theme.fg("error", `Error: ${details.error}`), 0, 0);
+			const todos = details.todos.map(normalizeTodo).filter((todo): todo is Todo => todo !== null);
+			const first = result.content[0];
+			const message = first?.type === "text" ? first.text : "";
+			const t = theme as unknown as TodoTheme;
+			switch (details.action) {
+				case "list":
+					return new Text(renderListText(todos, t, expanded), 0, 0);
+				case "add": {
+					const added = todos[todos.length - 1];
+					return new Text(
+						theme.fg("success", "✓ Added ") + (added ? `${theme.fg("accent", `#${added.id}`)} ${theme.fg("muted", added.text)}` : ""),
+						0,
+						0,
+					);
+				}
+				case "clear":
+					return new Text(theme.fg("success", "✓ ") + theme.fg("muted", "Cleared all todos"), 0, 0);
+				case "start":
+				case "update":
+					return new Text(theme.fg("warning", "◐ ") + theme.fg("muted", message), 0, 0);
+				case "toggle":
+					return new Text(theme.fg("success", "✓ ") + theme.fg("muted", message), 0, 0);
+				default:
+					return new Text(theme.fg("error", message), 0, 0);
+			}
+		},
+	});
+
+	pi.registerCommand("todos", {
+		description: "Show all todos on the current branch",
+		handler: async (_args, ctx) => {
+			if (ctx.mode !== "tui") {
+				ctx.ui.notify("/todos requires interactive mode", "error");
+				return;
+			}
+			const snapshot = state.todos.map((todo) => ({ ...todo }));
+			await ctx.ui.custom<void>((_tui, theme, _kb, done) => new TodoListComponent(snapshot, theme as unknown as TodoTheme, () => done()));
+		},
+	});
+}

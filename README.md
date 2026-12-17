@@ -1,0 +1,29 @@
+# todos
+
+Minimal session-native todo list extension for Pi. See [PHILOSOPHY.md](PHILOSOPHY.md) for the design principles.
+
+## Features
+
+- `todo` tool with actions `list`, `add`, `start`, `update`, `toggle`, `clear`
+- one canonical status model: `pending`, `in_progress`, `completed`
+- at most one item is `in_progress` at a time
+- state is reconstructed from `todo` tool result snapshots on the current session branch, so branching and resume stay correct
+- live TUI widget below the editor with progress, current item and bounded list
+- `/todos` command opens the full list for the current branch
+- no files, database, timers, daemons or external state
+
+## Files
+
+| File | Responsibility |
+|---|---|
+| `index.ts` | Pi extension registration, tool handler, renderers and `/todos` |
+| `src/store.ts` | pure state reducer, normalization and branch reconstruction |
+| `src/types.ts` | shared types |
+| `src/ui.ts` | widget and `/todos` components |
+| `PHILOSOPHY.md` | design principles |
+
+## Test
+
+```bash
+node --experimental-strip-types --test test/*.test.ts
+```
