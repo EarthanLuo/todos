@@ -48,26 +48,49 @@ function detailsFor(action: TodoActionName, result: ReturnType<typeof applyActio
 
 export default function registerTodoExtension(pi: ExtensionAPI): void {
 	let state: TodoState = emptyState();
+	let lastTuiContext: ExtensionContext | undefined;
+	const stateListeners = new Set<() => void>();
 
-	const syncWidget = (ctx: ExtensionContext): void => {
-		if (ctx.mode !== "tui") return;
+	const subscribe = (listener: () => void): (() => void) => {
+		stateListeners.add(listener);
+		return () => stateListeners.delete(listener);
+	};
+
+	const tuiContext = (ctx: ExtensionContext | undefined): ExtensionContext | undefined => {
+		if (ctx?.mode === "tui" && ctx.hasUI) {
+			lastTuiContext = ctx;
+			return ctx;
+		}
+		return lastTuiContext;
+	};
+
+	const syncWidget = (ctx: ExtensionContext | undefined): void => {
+		const ui = tuiContext(ctx);
+		if (!ui) return;
 		if (state.todos.length === 0) {
-			ctx.ui.setWidget(WIDGET_KEY, undefined, { placement: "belowEditor" });
+			ui.ui.setWidget(WIDGET_KEY, undefined, { placement: "belowEditor" });
 			return;
 		}
 		const snapshot = state.todos.map((todo) => ({ ...todo }));
-		ctx.ui.setWidget(WIDGET_KEY, (_tui, theme) => new TodoWidget(snapshot, theme as unknown as TodoTheme), {
+		ui.ui.setWidget(WIDGET_KEY, (_tui, theme) => new TodoWidget(snapshot, theme as unknown as TodoTheme), {
 			placement: "belowEditor",
 		});
 	};
 
-	const reconstruct = (ctx: ExtensionContext): void => {
-		state = reconstructState(ctx.sessionManager.getBranch());
+	const setState = (next: TodoState, ctx?: ExtensionContext): void => {
+		state = next;
 		syncWidget(ctx);
+		for (const listener of stateListeners) listener();
+	};
+
+	const reconstruct = (ctx: ExtensionContext): void => {
+		tuiContext(ctx);
+		setState(reconstructState(ctx.sessionManager.getBranch()), ctx);
 	};
 
 	pi.on("session_start", async (_event, ctx) => reconstruct(ctx));
 	pi.on("session_tree", async (_event, ctx) => reconstruct(ctx));
+	pi.on("session_compact", async (_event, ctx) => reconstruct(ctx));
 
 	pi.registerTool({
 		name: "todo",
@@ -84,8 +107,7 @@ export default function registerTodoExtension(pi: ExtensionAPI): void {
 		async execute(_toolCallId, rawParams, _signal, _onUpdate, ctx) {
 			const params = rawParams as TodoParams;
 			const result = applyAction(state, params);
-			state = result.state;
-			syncWidget(ctx);
+			setState(result.state, ctx);
 			return {
 				content: [{ type: "text", text: result.message }],
 				details: detailsFor(params.action, result),
@@ -142,8 +164,13 @@ export default function registerTodoExtension(pi: ExtensionAPI): void {
 				ctx.ui.notify("/todos requires interactive mode", "error");
 				return;
 			}
-			const snapshot = state.todos.map((todo) => ({ ...todo }));
-			await ctx.ui.custom<void>((_tui, theme, _kb, done) => new TodoListComponent(snapshot, theme as unknown as TodoTheme, () => done()));
+			await ctx.ui.custom<void>((tui, theme, _kb, done) => new TodoListComponent(
+				() => state.todos.map((todo) => ({ ...todo })),
+				theme as unknown as TodoTheme,
+				() => done(),
+				subscribe,
+				() => tui.requestRender(),
+			));
 		},
 	});
 }
