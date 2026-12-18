@@ -39,6 +39,7 @@ The human must see what the model sees, with no hidden bookkeeping.
 - The tool returns a concise text result, plus the full state snapshot in `details`.
 - The live widget below the editor shows progress, count, current item and bounded item list.
 - `/todos` opens the full current-branch list for inspection.
+- Before the run settles, open items append one hidden reminder and continue once so the model can reconcile the list. A reminder repeats only after the open set changes or a new human input arrives.
 - Display truncates long lists and text instead of growing without bound.
 
 ### 5. Main agent only

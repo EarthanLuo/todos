@@ -7,6 +7,7 @@ Minimal session-native todo list extension for Pi. See [PHILOSOPHY.md](PHILOSOPH
 - `todo` tool with actions `list`, `add`, `start`, `update`, `toggle`, `clear`
 - one canonical status model: `pending`, `in_progress`, `completed`
 - at most one item is `in_progress` at a time
+- before the run settles, open items trigger one hidden reminder and one continuation so the model reconciles the list; the same open state is not reminded twice
 - state is reconstructed from `todo` tool result snapshots on the current session branch, so branching and resume stay correct
 - live TUI widget below the editor with progress, current item and bounded list
 - `/todos` command opens the full list for the current branch

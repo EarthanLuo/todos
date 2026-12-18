@@ -147,6 +147,30 @@ export function applyAction(state: TodoState, params: TodoParams): TodoActionRes
 	}
 }
 
+export interface TodoSettleReminder {
+	signature: string;
+	text: string;
+}
+
+/** Build the settle-time reminder for open todos, or undefined when every item is completed. */
+export function settleReminder(todos: readonly Todo[]): TodoSettleReminder | undefined {
+	const open = todos.filter((todo) => todo.status !== "completed");
+	if (open.length === 0) return undefined;
+	const lines = open.map((todo) => `#${todo.id} [${todo.status}] ${todo.text}`);
+	const verb = open.length === 1 ? "item is" : "items are";
+	return {
+		signature: open.map((todo) => `${todo.id}:${todo.status}:${todo.text}`).join("\n"),
+		text: [
+			`Todo check: ${open.length} ${verb} still open.`,
+			...lines,
+			"Before you finish, call the todo tool to make the list match reality.",
+			"Mark finished work and items that do not apply completed.",
+			"Leave open only work you are intentionally handing back to the user.",
+			"Never mark unfinished work completed.",
+		].join("\n"),
+	};
+}
+
 /** Rebuild state by replaying todo tool results on the current session branch. */
 export function reconstructState(entries: readonly unknown[]): TodoState {
 	let state = emptyState();

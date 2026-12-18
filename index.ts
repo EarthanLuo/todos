@@ -2,7 +2,7 @@ import { Type } from "typebox";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { isChildProcess, isMainAgentContext } from "./src/guard.ts";
-import { applyAction, emptyState, normalizeTodo, reconstructState } from "./src/store.ts";
+import { applyAction, emptyState, normalizeTodo, reconstructState, settleReminder } from "./src/store.ts";
 import type { Todo, TodoActionName, TodoDetails, TodoParams, TodoState } from "./src/types.ts";
 import { formatTodoBody, statusGlyph, TodoListComponent, TodoWidget, type TodoTheme } from "./src/ui.ts";
 
@@ -52,6 +52,7 @@ export default function registerTodoExtension(pi: ExtensionAPI): void {
 	if (isChildProcess()) return;
 	let state: TodoState = emptyState();
 	let lastTuiContext: ExtensionContext | undefined;
+	let lastSettleReminderSignature: string | undefined;
 	const stateListeners = new Set<() => void>();
 
 	const subscribe = (listener: () => void): (() => void) => {
@@ -89,12 +90,38 @@ export default function registerTodoExtension(pi: ExtensionAPI): void {
 	const reconstruct = (ctx: ExtensionContext): void => {
 		if (!isMainAgentContext(ctx)) return;
 		tuiContext(ctx);
+		lastSettleReminderSignature = undefined;
 		setState(reconstructState(ctx.sessionManager.getBranch()), ctx);
 	};
 
 	pi.on("session_start", async (_event, ctx) => reconstruct(ctx));
 	pi.on("session_tree", async (_event, ctx) => reconstruct(ctx));
 	pi.on("session_compact", async (_event, ctx) => reconstruct(ctx));
+	pi.on("input", async () => {
+		lastSettleReminderSignature = undefined;
+	});
+
+	pi.on("agent_before_settle", async (event) => {
+		const reminder = settleReminder(state.todos);
+		if (!reminder) {
+			lastSettleReminderSignature = undefined;
+			return;
+		}
+		if (reminder.signature === lastSettleReminderSignature) return;
+		lastSettleReminderSignature = reminder.signature;
+		return {
+			entries: [
+				...event.entries,
+				{
+					type: "custom_message" as const,
+					customType: "todo-settle-reminder",
+					content: reminder.text,
+					display: false,
+				},
+			],
+			continue: true,
+		};
+	});
 
 	pi.registerTool({
 		name: "todo",
@@ -103,7 +130,7 @@ export default function registerTodoExtension(pi: ExtensionAPI): void {
 			"Manage a session todo list. Actions: list, add (text, optional activeForm), start (id, optional activeForm), update (id, status: pending|in_progress|completed, optional activeForm), toggle (id), clear",
 		promptSnippet: "Manage a session todo list for planning and tracking tasks",
 		promptGuidelines: [
-			"Use the todo tool to break multi-step work into tasks. Keep the list current while you work: mark the current task in_progress before starting it (start or update), and mark each item completed immediately after it is done (update with status completed, or toggle). Before sending your final reply, verify every finished task is marked completed and none is left pending or in_progress.",
+			"Use the todo tool to break multi-step work into tasks. Keep the list current while you work: mark the current task in_progress before starting it (start or update), and mark each item completed immediately after it is done (update with status completed, or toggle). Items that do not apply still count as finished work; mark them completed. Before sending your final reply, verify every item matches reality and none is left pending or in_progress unless you are intentionally handing it back to the user.",
 		],
 		executionMode: "sequential",
 		parameters: TodoParamsSchema,
