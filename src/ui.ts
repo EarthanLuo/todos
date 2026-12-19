@@ -34,6 +34,17 @@ function row(theme: TodoTheme, connector: string, todo: Todo, withId = false): s
 	return `${theme.fg("borderMuted", connector)} ${statusGlyph(todo, theme)} ${id}${formatTodoBody(todo, theme)}`;
 }
 
+function selectVisibleTodos(todos: readonly Todo[]): Todo[] {
+	const open = todos.filter((todo) => todo.status !== "completed");
+	const limit = WIDGET_MAX_VISIBLE - 1;
+	const chosen = new Set<Todo>(open.filter((todo) => todo.status === "in_progress").slice(0, limit));
+	for (let index = open.length - 1; chosen.size < limit && index >= 0; index--) {
+		const todo = open[index];
+		if (todo && todo.status !== "in_progress") chosen.add(todo);
+	}
+	return todos.filter((todo) => chosen.has(todo));
+}
+
 /** Persistent live widget below the editor. Caches rendered lines per width. */
 export class TodoWidget {
 	private readonly todos: Todo[];
@@ -56,14 +67,16 @@ export class TodoWidget {
 			`${theme.fg(complete ? "success" : "accent", "●")} ${theme.fg("text", "Todos")} ${theme.fg("muted", `(${done}/${total})`)}`,
 		];
 		const truncated = total > WIDGET_MAX_VISIBLE;
-		const visibleCount = truncated ? WIDGET_MAX_VISIBLE - 1 : total;
-		for (let index = 0; index < visibleCount; index++) {
-			const todo = this.todos[index]!;
-			const isLast = !truncated && index === visibleCount - 1;
+		const visible = truncated ? (complete ? [] : selectVisibleTodos(this.todos)) : this.todos;
+		for (let index = 0; index < visible.length; index++) {
+			const todo = visible[index]!;
+			const isLast = !truncated && index === visible.length - 1;
 			lines.push(row(theme, isLast ? "└" : "├", todo));
 		}
 		if (truncated) {
-			lines.push(`${theme.fg("borderMuted", "└")} ${theme.fg("dim", `… +${total - visibleCount} more · /todos`)}`);
+			lines.push(complete
+				? `${theme.fg("borderMuted", "└")} ${theme.fg("success", `✓ All ${total} completed`)}${theme.fg("dim", " · /todos")}`
+				: `${theme.fg("borderMuted", "└")} ${theme.fg("dim", `… +${total - visible.length} more · /todos`)}`);
 		}
 		this.cachedWidth = width;
 		this.cachedLines = lines.map((line) => truncateToWidth(` ${line}`, width, "…"));

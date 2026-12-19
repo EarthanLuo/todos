@@ -9,7 +9,7 @@ Minimal session-native todo list extension for Pi. See [PHILOSOPHY.md](PHILOSOPH
 - at most one item is `in_progress` at a time
 - before the run settles, open items trigger one hidden reminder and one continuation so the model reconciles the list; the same open state is not reminded twice
 - state is reconstructed from `todo` tool result snapshots on the current session branch, so branching and resume stay correct
-- live TUI widget below the editor with progress, current item and bounded list
+- live TUI widget below the editor with progress, current item and bounded list; when it overflows it keeps up to 9 open items (in-progress first, then newest) and summarizes the rest, or shows one all-completed line
 - `/todos` command opens the full list for the current branch
 - main-agent only: child/subagent sessions cannot use the tool, command or widget (process guard plus `hasUI` tui/rpc guard)
 - no files, database, timers, daemons or external state
