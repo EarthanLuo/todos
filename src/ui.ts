@@ -1,49 +1,6 @@
 import { matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
+import { todoRow, widgetLines, type TodoTheme } from "./display.ts";
 import type { Todo, TodoStatus } from "./types.ts";
-
-export interface TodoTheme {
-	fg(color: string, text: string): string;
-	bold(text: string): string;
-	strikethrough(text: string): string;
-}
-
-const WIDGET_MAX_VISIBLE = 10;
-
-export function sanitizeDisplayText(text: string): string {
-	return text.replace(/[\r\n\t]+/g, " ").replace(/[\x00-\x1f\x7f]/g, "");
-}
-
-export function statusGlyph(todo: Pick<Todo, "status">, theme: TodoTheme): string {
-	if (todo.status === "completed") return theme.fg("success", "✓");
-	if (todo.status === "in_progress") return theme.fg("warning", "◐");
-	return theme.fg("dim", "○");
-}
-
-export function formatTodoBody(todo: Todo, theme: TodoTheme): string {
-	const text = sanitizeDisplayText(todo.text);
-	if (todo.status === "completed") return theme.fg("dim", theme.strikethrough(text));
-	let body = theme.fg("text", text);
-	if (todo.status === "in_progress" && todo.activeForm) {
-		body += ` ${theme.fg("dim", `(${sanitizeDisplayText(todo.activeForm)})`)}`;
-	}
-	return body;
-}
-
-function row(theme: TodoTheme, connector: string, todo: Todo, withId = false): string {
-	const id = withId ? `${theme.fg("accent", `#${todo.id}`)} ` : "";
-	return `${theme.fg("borderMuted", connector)} ${statusGlyph(todo, theme)} ${id}${formatTodoBody(todo, theme)}`;
-}
-
-function selectVisibleTodos(todos: readonly Todo[]): Todo[] {
-	const open = todos.filter((todo) => todo.status !== "completed");
-	const limit = WIDGET_MAX_VISIBLE - 1;
-	const chosen = new Set<Todo>(open.filter((todo) => todo.status === "in_progress").slice(0, limit));
-	for (let index = open.length - 1; chosen.size < limit && index >= 0; index--) {
-		const todo = open[index];
-		if (todo && todo.status !== "in_progress") chosen.add(todo);
-	}
-	return todos.filter((todo) => chosen.has(todo));
-}
 
 /** Persistent live widget below the editor. Caches rendered lines per width. */
 export class TodoWidget {
@@ -59,27 +16,8 @@ export class TodoWidget {
 
 	render(width: number): string[] {
 		if (this.cachedLines && this.cachedWidth === width) return this.cachedLines;
-		const theme = this.theme;
-		const total = this.todos.length;
-		const done = this.todos.filter((todo) => todo.status === "completed").length;
-		const complete = total > 0 && done === total;
-		const lines: string[] = [
-			`${theme.fg(complete ? "success" : "accent", "●")} ${theme.fg("text", "Todos")} ${theme.fg("muted", `(${done}/${total})`)}`,
-		];
-		const truncated = total > WIDGET_MAX_VISIBLE;
-		const visible = truncated ? (complete ? [] : selectVisibleTodos(this.todos)) : this.todos;
-		for (let index = 0; index < visible.length; index++) {
-			const todo = visible[index]!;
-			const isLast = !truncated && index === visible.length - 1;
-			lines.push(row(theme, isLast ? "└" : "├", todo));
-		}
-		if (truncated) {
-			lines.push(complete
-				? `${theme.fg("borderMuted", "└")} ${theme.fg("success", `✓ All ${total} completed`)}${theme.fg("dim", " · /todos")}`
-				: `${theme.fg("borderMuted", "└")} ${theme.fg("dim", `… +${total - visible.length} more · /todos`)}`);
-		}
 		this.cachedWidth = width;
-		this.cachedLines = lines.map((line) => truncateToWidth(` ${line}`, width, "…"));
+		this.cachedLines = widgetLines(this.todos, this.theme).map((line) => truncateToWidth(` ${line}`, width, "…"));
 		return this.cachedLines;
 	}
 
@@ -133,7 +71,7 @@ export class TodoListComponent {
 			lines.push(`  ${theme.fg("muted", `(${done}/${todos.length}) completed`)}`);
 			lines.push("");
 			todos.forEach((todo, index) => {
-				lines.push(`  ${row(theme, index === todos.length - 1 ? "└" : "├", todo, true)}`);
+				lines.push(`  ${todoRow(theme, index === todos.length - 1 ? "└" : "├", todo, true)}`);
 			});
 		}
 		lines.push("");

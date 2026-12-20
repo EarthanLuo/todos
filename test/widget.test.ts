@@ -26,61 +26,86 @@ function todo(id: number, text: string, status: TodoStatus): Todo {
 	return { id, text, status };
 }
 
-function render(todos: Todo[]): string[] {
-	return new TodoWidget(todos, plainTheme).render(120);
+function render(todos: Todo[], width = 120): string[] {
+	return new TodoWidget(todos, plainTheme).render(width);
 }
 
-test("13-item repro shows open tasks and hides old completed ones", () => {
+test("screenshot case folds the completed prefix and shows the three open tasks", () => {
 	const todos: Todo[] = [
-		...Array.from({ length: 9 }, (_, index) => todo(index + 1, `old-${index + 1}`, "completed")),
-		todo(10, "current", "in_progress"),
-		todo(11, "later open", "pending"),
-		todo(12, "later done", "completed"),
-		todo(13, "newest open", "pending"),
+		...Array.from({ length: 26 }, (_, index) => todo(index + 1, `old-${index + 1}`, "completed")),
+		todo(27, "current", "in_progress"),
+		todo(28, "later open", "pending"),
+		todo(29, "newest open", "pending"),
 	];
-	const lines = render(todos);
-	assert.deepEqual(lines, [
-		" ● Todos (10/13)",
+	assert.deepEqual(render(todos), [
+		" ● Todos (26/29)",
+		" ├ ✓ 26 done · /todos",
 		" ├ ◐ current",
 		" ├ ○ later open",
-		" ├ ○ newest open",
-		" └ … +10 more · /todos",
+		" └ ○ newest open",
 	]);
 });
 
-test("open tasks over 9 rows keep the in-progress item and newest open items", () => {
-	const todos: Todo[] = [
+test("bulk pending tasks show nine rows and a pending tail fold", () => {
+	const todos = Array.from({ length: 29 }, (_, index) => todo(index + 1, `task-${index + 1}`, "pending"));
+	const lines = render(todos);
+	assert.equal(lines.length, 11);
+	assert.equal(lines[0], " ● Todos (0/29)");
+	assert.deepEqual(lines.slice(1, 10), Array.from({ length: 9 }, (_, index) => ` ├ ○ task-${index + 1}`));
+	assert.equal(lines[10], " └ … +20 pending · /todos");
+});
+
+test("out-of-order completions stay inside the window and mixed tail states are counted", () => {
+	const mixed: Todo[] = [
 		todo(1, "running", "in_progress"),
-		...Array.from({ length: 4 }, (_, index) => todo(index + 2, `old-${index + 2}`, "pending")),
-		...Array.from({ length: 8 }, (_, index) => todo(index + 6, `new-${index + 6}`, "pending")),
+		...Array.from({ length: 13 }, (_, index) => todo(index + 2, `p-${index + 2}`, "pending")),
+		todo(15, "early done", "completed"),
+		...Array.from({ length: 5 }, (_, index) => todo(index + 16, `p-${index + 16}`, "pending")),
 	];
-	const lines = render(todos);
-	assert.equal(lines.length, 11);
-	assert.equal(lines[0], " ● Todos (0/13)");
-	assert.deepEqual(lines.slice(1, 10), [
+	assert.deepEqual(render(mixed), [
+		" ● Todos (1/20)",
 		" ├ ◐ running",
-		...Array.from({ length: 8 }, (_, index) => ` ├ ○ new-${index + 6}`),
+		...Array.from({ length: 8 }, (_, index) => ` ├ ○ p-${index + 2}`),
+		" └ … +11（10 pending · 1 done） · /todos",
 	]);
-	assert.equal(lines[10], " └ … +4 more · /todos");
+
+	const outOfOrder = [
+		todo(1, "done-1", "completed"),
+		todo(2, "done-2", "completed"),
+		todo(3, "running", "in_progress"),
+		todo(4, "parallel done", "completed"),
+		todo(5, "p-5", "pending"),
+	];
+	assert.deepEqual(render(outOfOrder), [
+		" ● Todos (3/5)",
+		" ├ ✓ 2 done · /todos",
+		" ├ ◐ running",
+		" ├ ✓ parallel done",
+		" └ ○ p-5",
+	]);
 });
 
-test("lists of 10 or fewer show every item with no overflow", () => {
+test("all-completed lists collapse to one line", () => {
+	const todos = Array.from({ length: 29 }, (_, index) => todo(index + 1, `done-${index + 1}`, "completed"));
+	assert.deepEqual(render(todos), [
+		" ● Todos (29/29)",
+		" └ ✓ 29 done · /todos",
+	]);
+});
+
+test("widget keeps nine task rows between both folds and truncates long lines to the width", () => {
 	const todos: Todo[] = [
-		...Array.from({ length: 5 }, (_, index) => todo(index + 1, `done-${index + 1}`, "completed")),
-		...Array.from({ length: 5 }, (_, index) => todo(index + 6, `open-${index + 6}`, "pending")),
+		...Array.from({ length: 26 }, (_, index) => todo(index + 1, `done-${index + 1}`, "completed")),
+		todo(27, "running", "in_progress"),
+		...Array.from({ length: 12 }, (_, index) => todo(index + 28, `p-${index + 28}`, "pending")),
 	];
 	const lines = render(todos);
-	assert.equal(lines.length, 11);
-	assert.equal(lines[0], " ● Todos (5/10)");
-	assert.equal(lines[10], " └ ○ open-10");
-	assert.ok(!lines.some((line) => line.includes("more") || line.includes("/todos")));
-});
-
-test("13 completed items show the all-completed line with no item rows", () => {
-	const todos = Array.from({ length: 13 }, (_, index) => todo(index + 1, `done-${index + 1}`, "completed"));
-	const lines = render(todos);
-	assert.deepEqual(lines, [
-		" ● Todos (13/13)",
-		" └ ✓ All 13 completed · /todos",
-	]);
+	assert.equal(lines.length, 12);
+	assert.equal(lines[1], " ├ ✓ 26 done · /todos");
+	assert.equal(lines[2], " ├ ◐ running");
+	assert.equal(lines[10], " ├ ○ p-35");
+	assert.equal(lines[11], " └ … +4 pending · /todos");
+	const narrow = render(todos, 20);
+	assert.ok(narrow.every((line) => line.length <= 20));
+	assert.ok(narrow[1].endsWith("…"));
 });

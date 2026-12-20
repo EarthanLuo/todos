@@ -3,8 +3,9 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Text } from "@earendil-works/pi-tui";
 import { isChildProcess, isMainAgentContext } from "./src/guard.ts";
 import { applyAction, emptyState, normalizeTodo, reconstructState, settleReminder } from "./src/store.ts";
+import { renderListText, type TodoTheme } from "./src/display.ts";
+import { TodoListComponent, TodoWidget } from "./src/ui.ts";
 import type { Todo, TodoActionName, TodoDetails, TodoParams, TodoState } from "./src/types.ts";
-import { formatTodoBody, statusGlyph, TodoListComponent, TodoWidget, type TodoTheme } from "./src/ui.ts";
 
 const WIDGET_KEY = "todo-widget";
 
@@ -25,17 +26,6 @@ const TodoParamsSchema = Type.Object({
 function trimForDisplay(text: string, max: number): string {
 	const normalized = text.replace(/\s+/g, " ").trim();
 	return normalized.length <= max ? normalized : `${normalized.slice(0, max - 1)}…`;
-}
-
-function renderListText(todos: readonly Todo[], theme: TodoTheme, expanded: boolean): string {
-	if (todos.length === 0) return theme.fg("dim", "No todos");
-	let text = theme.fg("muted", `${todos.length} todo(s):`);
-	const display = expanded ? todos : todos.slice(0, 5);
-	for (const todo of display) {
-		text += `\n${statusGlyph(todo, theme)} ${theme.fg("accent", `#${todo.id}`)} ${formatTodoBody(todo, theme)}`;
-	}
-	if (!expanded && todos.length > 5) text += `\n${theme.fg("dim", `... ${todos.length - 5} more`)}`;
-	return text;
 }
 
 function detailsFor(action: TodoActionName, result: ReturnType<typeof applyAction>): TodoDetails {
