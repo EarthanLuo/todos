@@ -4,8 +4,10 @@ Minimal session-native todo list extension for Pi. See [PHILOSOPHY.md](PHILOSOPH
 
 ## Features
 
-- `todo` tool with actions `list`, `add`, `start`, `update`, `toggle`, `clear`
-- one canonical status model: `pending`, `in_progress`, `completed`
+- `todo` tool with actions `list`, `add`, `start`, `update`, `advance`, `update_many`, `toggle`, `clear`
+- `advance` atomically completes one item and starts another; `update_many` atomically applies a batch of status updates
+- invalid, duplicate or conflicting IDs/statuses (including multiple `in_progress` items in one batch or the same target for `advance`) fail closed without changing state
+- one canonical status model: `pending`, `in_progress`, `completed`, with legacy `{ done }` snapshots and `status: "done"` normalized on read
 - at most one item is `in_progress` at a time
 - before the run settles, open items trigger one hidden reminder and one continuation so the model reconciles the list; the same open state is not reminded twice
 - state is reconstructed from `todo` tool result snapshots on the current session branch, so branching and resume stay correct
@@ -19,7 +21,7 @@ Minimal session-native todo list extension for Pi. See [PHILOSOPHY.md](PHILOSOPH
 | File | Responsibility |
 |---|---|
 | `index.ts` | Pi extension registration, tool handler, renderers and `/todos` |
-| `src/store.ts` | pure state reducer, normalization and branch reconstruction |
+| `src/store.ts` | pure state reducer (including atomic `advance` / `update_many`), validation, normalization and branch reconstruction |
 | `src/types.ts` | shared types |
 | `src/ui.ts` | widget and `/todos` components |
 | `PHILOSOPHY.md` | design principles |

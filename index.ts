@@ -10,8 +10,8 @@ const WIDGET_KEY = "todo-widget";
 
 const TodoParamsSchema = Type.Object({
 	action: Type.String({
-		enum: ["list", "add", "start", "update", "toggle", "clear"],
-		description: "list, add, start, update, toggle or clear",
+		enum: ["list", "add", "start", "update", "advance", "update_many", "toggle", "clear"],
+		description: "list, add, start, update, advance, update_many, toggle or clear",
 	}),
 	text: Type.Optional(Type.String({ description: "Todo text (for add)" })),
 	id: Type.Optional(Type.Number({ description: "Todo ID (for start/update/toggle)" })),
@@ -20,6 +20,19 @@ const TodoParamsSchema = Type.Object({
 		description: "New status (for update). 'done' is accepted as 'completed'.",
 	})),
 	activeForm: Type.Optional(Type.String({ description: "Short present-continuous label shown while in progress" })),
+	complete: Type.Optional(Type.Number({ description: "Todo ID to complete (for advance)" })),
+	start: Type.Optional(Type.Number({ description: "Todo ID to start as in_progress (for advance)" })),
+	updates: Type.Optional(Type.Array(
+		Type.Object({
+			id: Type.Number({ description: "Todo ID" }),
+			status: Type.String({
+				enum: ["pending", "in_progress", "completed", "done"],
+				description: "New status. 'done' is accepted as 'completed'.",
+			}),
+			activeForm: Type.Optional(Type.String({ description: "Short present-continuous label shown while in progress" })),
+		}, { additionalProperties: false }),
+		{ description: "Batch of updates (for update_many): [{ id, status, activeForm? }, ...]" },
+	)),
 }, { additionalProperties: false });
 
 function trimForDisplay(text: string, max: number): string {
@@ -127,10 +140,10 @@ export default function registerTodoExtension(pi: ExtensionAPI): void {
 		name: "todo",
 		label: "Todo",
 		description:
-			"Manage a session todo list. Actions: list, add (text, optional activeForm), start (id, optional activeForm), update (id, status: pending|in_progress|completed, optional activeForm), toggle (id), clear",
+			"Manage a session todo list. Actions: list, add (text, optional activeForm), start (id, optional activeForm), update (id, status: pending|in_progress|completed, optional activeForm), advance (complete id, start id, optional activeForm: atomically completes one todo and starts another), update_many (updates: [{ id, status, optional activeForm }, ...]: atomically updates several todos), toggle (id), clear",
 		promptSnippet: "Manage a session todo list for planning and tracking tasks",
 		promptGuidelines: [
-			"Use the todo tool to break multi-step work into tasks. Keep the list current while you work: mark the current task in_progress before starting it (start or update), and mark each item completed immediately after it is done (update with status completed, or toggle). Items that do not apply still count as finished work; mark them completed. Before sending your final reply, verify every item matches reality and none is left pending or in_progress unless you are intentionally handing it back to the user.",
+			"Use the todo tool to break multi-step work into tasks. Keep the list current while you work: mark the current task in_progress before starting it (start or update), and mark each item completed immediately after it is done (update with status completed, toggle, or advance when starting the next task). Use advance to atomically complete the current task and start the next one, and update_many to apply several status changes in one call without leaving a mixed intermediate state. Items that do not apply still count as finished work; mark them completed. Before sending your final reply, verify every item matches reality and none is left pending or in_progress unless you are intentionally handing it back to the user.",
 		],
 		executionMode: "sequential",
 		parameters: TodoParamsSchema,
@@ -156,6 +169,14 @@ export default function registerTodoExtension(pi: ExtensionAPI): void {
 		renderCall(args, theme) {
 			let text = theme.fg("toolTitle", theme.bold("todo ")) + theme.fg("muted", String(args.action ?? ""));
 			if (args.text) text += ` ${theme.fg("dim", `"${trimForDisplay(String(args.text), 60)}"`)}`;
+			if (args.complete !== undefined) text += ` ${theme.fg("accent", `#${args.complete}`)}`;
+			if (args.start !== undefined) {
+				text += ` ${theme.fg("dim", "→")} ${theme.fg("accent", `#${args.start}`)}`;
+			}
+			if (Array.isArray(args.updates)) {
+				const summary = args.updates.map((update) => `#${update?.id ?? "?"} ${update?.status ?? "?"}`).join(", ");
+				if (summary) text += ` ${theme.fg("dim", trimForDisplay(summary, 60))}`;
+			}
 			if (args.id !== undefined) text += ` ${theme.fg("accent", `#${args.id}`)}`;
 			return new Text(text, 0, 0);
 		},
@@ -186,7 +207,9 @@ export default function registerTodoExtension(pi: ExtensionAPI): void {
 					return new Text(theme.fg("success", "✓ ") + theme.fg("muted", "Cleared all todos"), 0, 0);
 				case "start":
 				case "update":
+				case "advance":
 					return new Text(theme.fg("warning", "◐ ") + theme.fg("muted", message), 0, 0);
+				case "update_many":
 				case "toggle":
 					return new Text(theme.fg("success", "✓ ") + theme.fg("muted", message), 0, 0);
 				default:

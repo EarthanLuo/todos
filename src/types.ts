@@ -1,5 +1,13 @@
 export type TodoStatus = "pending" | "in_progress" | "completed";
-export type TodoActionName = "list" | "add" | "start" | "update" | "toggle" | "clear";
+export type TodoActionName =
+	| "list"
+	| "add"
+	| "start"
+	| "update"
+	| "toggle"
+	| "clear"
+	| "advance"
+	| "update_many";
 
 export interface Todo {
 	id: number;
@@ -13,12 +21,21 @@ export interface TodoState {
 	nextId: number;
 }
 
+export interface TodoUpdate {
+	id: number;
+	status: TodoStatus | "done";
+	activeForm?: string;
+}
+
 export interface TodoParams {
 	action: TodoActionName;
 	text?: string;
 	id?: number;
 	status?: TodoStatus | "done";
 	activeForm?: string;
+	complete?: number;
+	start?: number;
+	updates?: TodoUpdate[];
 }
 
 export interface TodoActionResult {

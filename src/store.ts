@@ -14,11 +14,21 @@ function cleanText(value: string): string {
 		.trim();
 }
 
-function normalizeStatus(value: unknown, done?: unknown): TodoStatus {
+function parseStatus(value: unknown): TodoStatus | null {
 	if (value === "completed" || value === "done") return "completed";
 	if (value === "in_progress") return "in_progress";
 	if (value === "pending") return "pending";
+	return null;
+}
+
+function normalizeStatus(value: unknown, done?: unknown): TodoStatus {
+	const parsed = parseStatus(value);
+	if (parsed) return parsed;
 	return done === true ? "completed" : "pending";
+}
+
+function isValidTodoId(value: unknown): value is number {
+	return typeof value === "number" && Number.isInteger(value) && value > 0;
 }
 
 /** Canonicalize current and legacy `{ done }` records. */
@@ -49,8 +59,8 @@ function deriveNextId(todos: readonly Todo[]): number {
 	return todos.reduce((max, todo) => Math.max(max, todo.id), 0) + 1;
 }
 
-function sanitizeActiveForm(value: string | undefined): string | undefined {
-	if (value === undefined) return undefined;
+function sanitizeActiveForm(value: unknown): string | undefined {
+	if (typeof value !== "string") return undefined;
 	const cleaned = cleanText(value);
 	return cleaned ? cleaned.slice(0, MAX_ACTIVE_FORM_CHARS) : undefined;
 }
@@ -112,8 +122,8 @@ export function applyAction(state: TodoState, params: TodoParams): TodoActionRes
 
 		case "update": {
 			if (params.id === undefined || params.status === undefined) return fail(state, "id and status required for update");
-			const status = normalizeStatus(params.status);
-			if (params.status !== "done" && params.status !== status) return fail(state, `unknown status: ${String(params.status)}`);
+			const status = parseStatus(params.status);
+			if (!status) return fail(state, `unknown status: ${String(params.status)}`);
 			const position = findByPosition(state, params.id);
 			if (position === -1) return fail(state, `Todo #${params.id} not found`);
 			const next = cloneState(state);
@@ -125,6 +135,80 @@ export function applyAction(state: TodoState, params: TodoParams): TodoActionRes
 			}
 			todo.status = status;
 			return ok(next, `Todo #${todo.id} set to ${status}: ${todo.text}`);
+		}
+
+		case "advance": {
+			if (params.complete === undefined) return fail(state, "complete id required for advance");
+			if (params.start === undefined) return fail(state, "start id required for advance");
+			if (!isValidTodoId(params.complete)) return fail(state, `invalid complete id for advance: ${String(params.complete)}`);
+			if (!isValidTodoId(params.start)) return fail(state, `invalid start id for advance: ${String(params.start)}`);
+			if (params.complete === params.start) {
+				return fail(state, `advance complete and start must target different todos (same todo: #${params.complete})`);
+			}
+			if (params.activeForm !== undefined && typeof params.activeForm !== "string") {
+				return fail(state, "activeForm must be a string");
+			}
+			const completePosition = findByPosition(state, params.complete);
+			if (completePosition === -1) return fail(state, `Todo #${params.complete} not found`);
+			const startPosition = findByPosition(state, params.start);
+			if (startPosition === -1) return fail(state, `Todo #${params.start} not found`);
+			const next = cloneState(state);
+			demoteOtherInProgress(next.todos, params.start);
+			const completed = next.todos[completePosition]!;
+			const started = next.todos[startPosition]!;
+			completed.status = "completed";
+			started.status = "in_progress";
+			const activeForm = sanitizeActiveForm(params.activeForm);
+			if (activeForm) started.activeForm = activeForm;
+			return ok(next, `Completed todo #${completed.id} and started #${started.id}: ${started.text}`);
+		}
+
+		case "update_many": {
+			const rawUpdates: unknown = params.updates;
+			if (!Array.isArray(rawUpdates) || rawUpdates.length === 0) {
+				return fail(state, "updates array required for update_many");
+			}
+			const seen = new Set<number>();
+			const parsedUpdates: Array<{ index: number; status: TodoStatus; activeForm?: unknown }> = [];
+			let inProgressId: number | undefined;
+			for (let index = 0; index < rawUpdates.length; index++) {
+				const rawUpdate: unknown = rawUpdates[index];
+				if (!isRecord(rawUpdate)) return fail(state, `update at index ${index} must be an object`);
+				const id = rawUpdate.id;
+				if (!isValidTodoId(id)) return fail(state, `invalid todo id for update at index ${index}: ${String(id)}`);
+				if (seen.has(id)) return fail(state, `duplicate todo id in updates: #${id}`);
+				seen.add(id);
+				const position = findByPosition(state, id);
+				if (position === -1) return fail(state, `Todo #${id} not found`);
+				const status = parseStatus(rawUpdate.status);
+				if (!status) return fail(state, `unknown status for todo #${id}: ${String(rawUpdate.status)}`);
+				if (rawUpdate.activeForm !== undefined && typeof rawUpdate.activeForm !== "string") {
+					return fail(state, `activeForm must be a string for todo #${id}`);
+				}
+				if (status === "in_progress") {
+					if (inProgressId !== undefined) {
+						return fail(state, `multiple in_progress todos are not allowed in one update_many: #${inProgressId} and #${id}`);
+					}
+					inProgressId = id;
+				}
+				parsedUpdates.push({
+					index: position,
+					status,
+					...(rawUpdate.activeForm !== undefined ? { activeForm: rawUpdate.activeForm } : {}),
+				});
+			}
+			const next = cloneState(state);
+			if (inProgressId !== undefined) demoteOtherInProgress(next.todos, inProgressId);
+			for (const update of parsedUpdates) {
+				const todo = next.todos[update.index]!;
+				if (update.status === "in_progress") {
+					const activeForm = sanitizeActiveForm(update.activeForm);
+					if (activeForm) todo.activeForm = activeForm;
+				}
+				todo.status = update.status;
+			}
+			const summary = parsedUpdates.map((update) => `#${next.todos[update.index]!.id} ${update.status}`).join(", ");
+			return ok(next, `Updated ${parsedUpdates.length} todo(s): ${summary}`);
 		}
 
 		case "toggle": {

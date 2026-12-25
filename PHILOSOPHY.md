@@ -18,8 +18,9 @@ Todo state must never live in a hidden file, database or global cache.
 The model needs a small, predictable contract.
 
 - One status field: `pending`, `in_progress`, `completed`.
-- Actions: `list`, `add`, `start`, `update`, `toggle`, `clear`.
-- At most one item is `in_progress` at a time; starting or updating one demotes any other.
+- Actions: `list`, `add`, `start`, `update`, `advance`, `update_many`, `toggle`, `clear`.
+- `advance` completes one item and starts another as one atomic transition; `update_many` applies a batch of updates atomically. A batch that names duplicate or unknown IDs, requires more than one `in_progress` item, or uses an invalid status fails as a whole.
+- At most one item is `in_progress` at a time; starting, updating or advancing to one demotes any other.
 - No priorities, tags, due dates, owners or project-management fields unless a real need proves them necessary.
 - Legacy `{ done }` records and `status: "done"` are accepted on read and normalized to the canonical status.
 
@@ -28,7 +29,7 @@ The model needs a small, predictable contract.
 State changes belong in a pure reducer, not scattered through tool handlers and UI code.
 
 - Every action maps `state + params -> new state + message + ok/error`.
-- Invalid input fails closed without mutating the previous state.
+- Invalid input fails closed without mutating the previous state, including invalid/duplicate IDs, the same `advance` target and conflicting batch updates. Failed batches never apply partially or silently skip an update.
 - The tool handler, widget and `/todos` view all read the same state; none has its own copy.
 - Text is sanitized and bounded so one malformed todo cannot corrupt the transcript or the display.
 
@@ -59,6 +60,6 @@ A todo list is an operator-visible control surface, not child-agent bookkeeping.
 
 ### 7. Fail cleanly and keep history usable
 
-- Every `todo` result writes a state snapshot, including failed actions, so branch replay remains deterministic.
-- Errors explain what was missing or unknown and preserve the previous list.
+- Every `todo` result writes the complete state snapshot, including failed actions, so branch replay remains deterministic and no todo is silently dropped.
+- Errors explain what was missing or unknown and preserve the previous list, including legacy `{ done }` snapshots and `status: "done"` inputs.
 - Clearing resets the list and IDs deliberately; item snapshots remain inspectable in session history.
