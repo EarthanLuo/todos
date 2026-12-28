@@ -40,40 +40,44 @@ test("13-item repro shows open tasks and hides old completed ones", () => {
 	];
 	const lines = render(todos);
 	assert.deepEqual(lines, [
-		" ● Todos (10/13)",
+		" ● Todos (10/13) · +10 more · /todos",
 		" ├ ◐ current",
 		" ├ ○ later open",
-		" ├ ○ newest open",
-		" └ … +10 more · /todos",
+		" └ ○ newest open",
 	]);
 });
 
-test("open tasks over 9 rows keep the in-progress item and newest open items", () => {
-	const todos: Todo[] = [
+test("five open items keep the running item and three newest tasks with overflow in the header", () => {
+	const lines = render([
 		todo(1, "running", "in_progress"),
-		...Array.from({ length: 4 }, (_, index) => todo(index + 2, `old-${index + 2}`, "pending")),
-		...Array.from({ length: 8 }, (_, index) => todo(index + 6, `new-${index + 6}`, "pending")),
-	];
-	const lines = render(todos);
-	assert.equal(lines.length, 11);
-	assert.equal(lines[0], " ● Todos (0/13)");
-	assert.deepEqual(lines.slice(1, 10), [
-		" ├ ◐ running",
-		...Array.from({ length: 8 }, (_, index) => ` ├ ○ new-${index + 6}`),
+		todo(2, "oldest pending", "pending"),
+		todo(3, "third", "pending"),
+		todo(4, "fourth", "pending"),
+		todo(5, "fifth", "pending"),
 	]);
-	assert.equal(lines[10], " └ … +4 more · /todos");
+	assert.deepEqual(lines, [
+		" ● Todos (0/5) · +1 more · /todos",
+		" ├ ◐ running",
+		" ├ ○ third",
+		" ├ ○ fourth",
+		" └ ○ fifth",
+	]);
 });
 
-test("lists of 10 or fewer show every item with no overflow", () => {
-	const todos: Todo[] = [
-		...Array.from({ length: 5 }, (_, index) => todo(index + 1, `done-${index + 1}`, "completed")),
-		...Array.from({ length: 5 }, (_, index) => todo(index + 6, `open-${index + 6}`, "pending")),
-	];
-	const lines = render(todos);
-	assert.equal(lines.length, 11);
-	assert.equal(lines[0], " ● Todos (5/10)");
-	assert.equal(lines[10], " └ ○ open-10");
-	assert.ok(!lines.some((line) => line.includes("more") || line.includes("/todos")));
+test("four items show every task with no overflow", () => {
+	const lines = render([
+		todo(1, "first", "completed"),
+		todo(2, "second", "completed"),
+		todo(3, "third", "pending"),
+		todo(4, "fourth", "pending"),
+	]);
+	assert.deepEqual(lines, [
+		" ● Todos (2/4)",
+		" ├ ✓ first",
+		" ├ ✓ second",
+		" ├ ○ third",
+		" └ ○ fourth",
+	]);
 });
 
 test("13 completed items show the all-completed line with no item rows", () => {

@@ -7,7 +7,7 @@ export interface TodoTheme {
 	strikethrough(text: string): string;
 }
 
-const WIDGET_MAX_VISIBLE = 10;
+const WIDGET_MAX_VISIBLE = 4;
 
 export function sanitizeDisplayText(text: string): string {
 	return text.replace(/[\r\n\t]+/g, " ").replace(/[\x00-\x1f\x7f]/g, "");
@@ -36,9 +36,8 @@ function row(theme: TodoTheme, connector: string, todo: Todo, withId = false): s
 
 function selectVisibleTodos(todos: readonly Todo[]): Todo[] {
 	const open = todos.filter((todo) => todo.status !== "completed");
-	const limit = WIDGET_MAX_VISIBLE - 1;
-	const chosen = new Set<Todo>(open.filter((todo) => todo.status === "in_progress").slice(0, limit));
-	for (let index = open.length - 1; chosen.size < limit && index >= 0; index--) {
+	const chosen = new Set<Todo>(open.filter((todo) => todo.status === "in_progress").slice(0, WIDGET_MAX_VISIBLE));
+	for (let index = open.length - 1; chosen.size < WIDGET_MAX_VISIBLE && index >= 0; index--) {
 		const todo = open[index];
 		if (todo && todo.status !== "in_progress") chosen.add(todo);
 	}
@@ -63,20 +62,19 @@ export class TodoWidget {
 		const total = this.todos.length;
 		const done = this.todos.filter((todo) => todo.status === "completed").length;
 		const complete = total > 0 && done === total;
-		const lines: string[] = [
-			`${theme.fg(complete ? "success" : "accent", "●")} ${theme.fg("text", "Todos")} ${theme.fg("muted", `(${done}/${total})`)}`,
-		];
 		const truncated = total > WIDGET_MAX_VISIBLE;
 		const visible = truncated ? (complete ? [] : selectVisibleTodos(this.todos)) : this.todos;
+		const overflow = truncated && !complete ? theme.fg("dim", ` · +${total - visible.length} more · /todos`) : "";
+		const lines: string[] = [
+			`${theme.fg(complete ? "success" : "accent", "●")} ${theme.fg("text", "Todos")} ${theme.fg("muted", `(${done}/${total})`)}${overflow}`,
+		];
 		for (let index = 0; index < visible.length; index++) {
 			const todo = visible[index]!;
-			const isLast = !truncated && index === visible.length - 1;
+			const isLast = index === visible.length - 1;
 			lines.push(row(theme, isLast ? "└" : "├", todo));
 		}
-		if (truncated) {
-			lines.push(complete
-				? `${theme.fg("borderMuted", "└")} ${theme.fg("success", `✓ All ${total} completed`)}${theme.fg("dim", " · /todos")}`
-				: `${theme.fg("borderMuted", "└")} ${theme.fg("dim", `… +${total - visible.length} more · /todos`)}`);
+		if (truncated && complete) {
+			lines.push(`${theme.fg("borderMuted", "└")} ${theme.fg("success", `✓ All ${total} completed`)}${theme.fg("dim", " · /todos")}`);
 		}
 		this.cachedWidth = width;
 		this.cachedLines = lines.map((line) => truncateToWidth(` ${line}`, width, "…"));
