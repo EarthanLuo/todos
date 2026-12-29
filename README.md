@@ -1,61 +1,107 @@
 # todos
 
-Minimal session-native todo list extension for Pi. See [PHILOSOPHY.md](PHILOSOPHY.md) for the design principles.
+**A todo list your Pi agent actually uses — and you can watch in real time.**
 
-## Install and try it
+Ask Pi to plan its work and it breaks the job into todos with the `todo` tool. A compact live widget shows progress while it works, and `/todos` gives you the full list and a few preferences. Everything stays in your conversation, so branching, undoing and resuming never mix up your lists.
 
-Target: Pi 1.12.0 with Node.js 22.24.0 on Windows. Pi supplies the runtime dependencies. From this checkout, use `pi -e .` for one launch or `pi install .` for a persistent local install. Skip installation if the checkout is already registered. Run `/reload` in an existing interactive session after updating.
+![Pi session with the todos widget below the editor](assets/widget.png)
 
-Open `/todos` in the main terminal session. **View tasks** shows the full live list on the current branch. **Settings** changes your preferences across projects and sessions. Arguments never skip the menu. Escape closes the current dialog. Merely browsing does not write anything.
+## Install
 
-## Global settings
+Requires **Pi 1.12.0** (tested on Windows with Node.js 22.24.0). Pi supplies the runtime dependencies.
+
+Install it once:
+
+```bash
+pi install git:github.com/EarthanLuo/todos
+```
+
+Or try it for one session without changing your settings:
+
+```bash
+pi -e git:github.com/EarthanLuo/todos
+```
+
+Run `/reload` in an already-open Pi session after installing or updating.
+
+- Update: `pi update git:github.com/EarthanLuo/todos` (or `pi update --extensions`)
+- Remove: `pi remove git:github.com/EarthanLuo/todos`
+- Check what is installed: `pi list`
+
+## Try it
+
+Ask Pi to plan something, then let it work:
+
+> Break this task into todos and keep the list updated as you go.
+
+> Track these steps while you fix the bug, and only mark a task done once you have verified it.
+
+> Show me the task list and start the first item.
+
+Pi adds tasks with the `todo` tool and updates them as work progresses. The extension also asks the agent to keep the list matching reality before it finishes, so finished tasks get closed and work it hands back to you stays open.
+
+### Reading the widget
+
+The live widget sits below the editor by default (you can move it above the editor in Settings) and appears as soon as there is at least one task:
+
+- `● Todos (1/4)` — number of completed tasks out of the total
+- `✓` completed · `◐` in progress with a short active label · `○` pending
+- When open tasks do not all fit, the widget keeps the running task and the newest pending tasks, and adds `· +N more · /todos` to the header. Your progress count still covers the whole list.
+- Completed rows are shown when everything fits; you can also choose to fill spare rows with them or hide them completely.
+
+The widget is only a summary. The full list and the agent's tool always include every task.
+
+## Open the full list with `/todos`
+
+Run `/todos` and choose **View tasks** to see every task on the current branch. The list updates live while the agent works, and `Escape` closes it.
+
+![The /todos full task list](assets/task-list.png)
+
+## Customize it with `/todos` → Settings
+
+Choose **Settings** in the same menu to make the list yours:
+
+![The global /todos settings menu](assets/settings.png)
 
 | Setting | Default | Other choices |
 |---|---|---|
-| Show widget | On | Off, without hiding the full list |
-| Maximum visible tasks | 4 | 1 to 10 task rows, excluding the header |
+| Show widget | On | Off — `/todos` still shows the full list |
+| Maximum visible tasks | 4 rows | 1 to 10 task rows (the header is extra) |
 | Position | Below editor | Above editor |
 | Completed tasks | Only when all tasks fit | Fill spare rows after open tasks, or hide completed rows |
 | Unfinished tasks | Remind agent and continue | Notify me only, or Off |
 
-Each change is saved immediately to `todos-settings.json` in Pi's agent directory (normally `~/.pi/agent`, or the directory selected by `PI_CODING_AGENT_DIR` or `--agent-dir`). No configuration is required. The file contains preferences only. **Reset to defaults** asks for confirmation and applies globally without changing tasks.
+Your preferences are saved immediately to `todos-settings.json` in Pi's agent directory (normally `~/.pi/agent`, or the directory chosen by `PI_CODING_AGENT_DIR` / `--agent-dir`). They follow you across projects, new sessions, resumed sessions and restarts — no configuration needed. **Reset to defaults** asks for confirmation and restores defaults everywhere without touching your tasks.
 
-New, resumed, forked and unsaved sessions share preferences when they use the same agent directory. In another already-open window, open `/todos` → **Settings** or run `/reload` to pick up changes. If the file is invalid, the extension warns and uses defaults until you change or reset the settings. A failed save reports an error and does not apply the change.
+If another Pi window is already open, open `/todos` → **Settings** or run `/reload` there to pick up changes. If the settings file is malformed, the extension warns you and uses defaults until you change or reset a setting; if a save fails, it reports an error and leaves the change unapplied.
 
-**Upgrading from branch settings:** Old `todos-settings` entries are left in history but ignored. Set your preferred values once in the global menu. Opening an old conversation will not overwrite them.
+Upgrading from an older version that stored settings per branch? Those old `todos-settings` entries are ignored, and opening an old conversation will not overwrite your new global preferences. Set your preferred values once in Settings.
 
-When open tasks exceed the row limit, the widget keeps the running task and newest pending tasks in list order. If all completed rows are hidden, a summary still shows completion. The full list and the model's `todo` tool ignore widget filters.
+### When the agent tries to finish with open tasks
 
-The default reminder requests another model turn when tasks remain open. **Notify me only** shows a notification without inserting a model message or requesting another turn. **Off** does neither. These choices do not disable the `todo` tool or affect other extensions' requests.
+With the default **Remind agent and continue**, Pi gets one reminder with the remaining items and continues working. **Notify me only** shows a notification without asking the model for another turn, and **Off** does neither. These modes never disable the `todo` tool or affect other extensions' requests. The reminder is not repeated for an unchanged open list; new input or a changed list resets it.
 
-To verify, add two tasks, set the row limit to one and check that **View tasks** still shows both. Run `/new`: the task list should be empty but **Settings** should still show one row. Resume the original conversation to see both tasks again.
+## Tasks follow your conversation, not a hidden database
 
-## Features
+Task state is reconstructed from the `todo` tool results in the current session branch. That means:
 
-- `todo` tool with actions `list`, `add`, `start`, `update`, `advance`, `update_many`, `toggle`, `clear`
-- `advance` atomically completes one item and starts another; `update_many` atomically applies a batch of status updates
-- invalid, duplicate or conflicting IDs/statuses (including multiple `in_progress` items in one batch or the same target for `advance`) fail closed without changing state
-- one canonical status model: `pending`, `in_progress`, `completed`, with legacy `{ done }` snapshots and `status: "done"` normalized on read
-- at most one item is `in_progress` at a time
-- reminder deduplication for unchanged open tasks until new input, state reconstruction or a reminder mode change
-- state is reconstructed from `todo` tool result snapshots on the current session branch, so branching and resume stay correct
-- main-agent only: the tool requires a visible TUI or RPC session; the menu and widget require the main TUI
-- no external task files, database, timers or daemons
+- Resuming, forking, navigating the session tree or undoing keeps the right list for that conversation.
+- Different branches keep their own lists; a new conversation starts empty.
+- No task files, database, timers or daemons are involved. The only file the extension writes is your `todos-settings.json` preference file.
 
-## Files
+The widget and `/todos` belong to the main interactive Pi session. Subagents do not see or modify your list.
 
-| File | Responsibility |
-|---|---|
-| `index.ts` | Pi extension registration, tool handler, renderers and `/todos` |
-| `src/store.ts` | pure state reducer (including atomic `advance` / `update_many`), validation, normalization and branch reconstruction |
-| `src/types.ts` | shared types |
-| `src/ui.ts` | widget and full task list |
-| `src/settings.ts` | global settings menu, defaults, validation and persistence |
-| `src/guard.ts` | main-session and child-process guards |
-| `PHILOSOPHY.md` | design principles |
+## Good to know
 
-## Test
+- **Nothing shows up yet:** the widget stays hidden until the first task is added. Ask Pi to plan its work with todos.
+- **Widget is missing with tasks present:** open `/todos` → **Settings** and check that **Show widget** is on.
+- **`/todos` says it is unavailable:** the menu needs the main interactive Pi session; it is not available in child agents or non-interactive runs.
+- **Pi keeps taking extra turns at the end:** set **Unfinished tasks** to **Notify me only** or **Off**.
 
-```bash
-node --experimental-strip-types --test test/*.test.ts
-```
+## Development and contributing
+
+Want to build on `todos` or send a pull request? The developer guide covers local setup, architecture, tests and the PR checklist: **[DEVELOPMENT.md](DEVELOPMENT.md)**.
+
+- Design principles: [PHILOSOPHY.md](PHILOSOPHY.md)
+- Release history: [CHANGELOG.md](CHANGELOG.md)
+- Questions, ideas or bug reports: open an issue on GitHub.
