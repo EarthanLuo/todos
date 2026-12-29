@@ -6,6 +6,8 @@ Ask Pi to plan its work and it breaks the job into todos with the `todo` tool. A
 
 ![Pi session with the todos widget below the editor](assets/widget.png)
 
+*Captured from Pi 1.12.0 with a sample session and the built-in `dark` theme. Colors follow your Pi theme and terminal.*
+
 ## Install
 
 Requires **Pi 1.12.0** (tested on Windows with Node.js 22.24.0). Pi supplies the runtime dependencies.
