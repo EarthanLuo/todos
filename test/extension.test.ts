@@ -1,16 +1,22 @@
 import assert from "node:assert/strict";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
+import { join } from "node:path";
 import { test } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { DEFAULT_SETTINGS, SETTINGS_ENTRY } from "../src/settings.ts";
+import { DEFAULT_SETTINGS } from "../src/settings.ts";
+import { getAgentDir } from "./pi-agent-stub.ts";
 import type { TodoListComponent, TodoWidget } from "../src/ui.ts";
 
 registerHooks({
 	resolve(specifier, context, next) {
-		if (specifier === "@earendil-works/pi-tui" || specifier === "typebox") {
-			const file = specifier === "typebox" ? "typebox-stub.ts" : "pi-tui-stub.ts";
-			return { url: new URL(file, import.meta.url).href, shortCircuit: true };
-		}
+		const stubs: Record<string, string> = {
+			"@earendil-works/pi-coding-agent": "pi-agent-stub.ts",
+			"@earendil-works/pi-tui": "pi-tui-stub.ts",
+			typebox: "typebox-stub.ts",
+		};
+		const file = stubs[specifier];
+		if (file) return { url: new URL(file, import.meta.url).href, shortCircuit: true };
 		return next(specifier, context);
 	},
 });
@@ -23,6 +29,9 @@ const tasks = {
 		todos: [{ id: 1, text: "finished", done: true }, { id: 2, text: "open", status: "pending" }], nextId: 3,
 	} },
 };
+
+const settingsFile = () => join(getAgentDir(), "todos-settings.json");
+const savedSettings = () => JSON.parse(readFileSync(settingsFile(), "utf8"));
 
 function harness() {
 	const branch: unknown[] = [tasks];
@@ -88,36 +97,90 @@ test("/todos always asks first, even with arguments; cancellation and viewing do
 	await h.menu("View tasks");
 	assert.match(h.screens[0]!.join("\n"), /#1 finished.*#2 open/s);
 	assert.deepEqual(h.branch, [tasks]);
+	assert.equal(existsSync(settingsFile()), false);
 	h.ctx.mode = "rpc";
 	await h.menu();
 	assert.match(h.notifications[0]!, /main interactive session/);
 });
 
-test("settings refresh the widget, restore per branch and never change the full list", async () => {
+test("global settings survive fresh sessions and branch changes without carrying tasks or importing legacy preferences", async () => {
 	const h = harness();
+	const legacy = { type: "custom", customType: "todos-settings", data: { ...DEFAULT_SETTINGS, showWidget: false } };
+	h.branch.push(legacy);
 	await h.emit("session_start");
+	assert.equal(existsSync(settingsFile()), false);
 	assert.equal(h.widget()?.placement, "belowEditor");
 	assert.equal(h.widget()?.lines.length, 3);
 	await h.menu("Settings", "Position", "Maximum visible tasks", "1", "Done");
 	assert.equal(h.widget()?.placement, "aboveEditor");
 	assert.deepEqual(h.widget()?.lines, [" ● Todos (1/2) · +1 more · /todos", " └ ○ open"]);
-	const saved = h.branch.at(-1);
-	assert.deepEqual(saved, { type: "custom", customType: SETTINGS_ENTRY, data: { ...DEFAULT_SETTINGS, maxRows: 1, placement: "aboveEditor" } });
-	await h.menu("Settings", "Show widget", "Done");
-	assert.equal(h.widget(), undefined);
-	await h.emit("session_compact");
-	assert.equal(h.widget(), undefined);
-	await h.menu("View tasks");
-	assert.match(h.screens[0]!.join("\n"), /#1 finished.*#2 open/s);
-	h.branch.splice(1);
-	await h.emit("session_tree");
-	assert.equal(h.widget()?.placement, "belowEditor");
-	h.branch.push(saved, { type: "custom", customType: SETTINGS_ENTRY, data: { ...DEFAULT_SETTINGS, maxRows: 0 } });
+	assert.deepEqual(savedSettings(), { ...DEFAULT_SETTINGS, maxRows: 1, placement: "aboveEditor" });
+	assert.deepEqual(h.branch, [tasks, legacy]);
+
+	const fresh = harness();
+	fresh.branch.length = 0;
+	await fresh.emit("session_start");
+	assert.equal(fresh.widget(), undefined);
+	await fresh.menu("View tasks");
+	assert.doesNotMatch(fresh.screens[0]!.join("\n"), /finished|#2 open/);
+	fresh.branch.push(tasks, legacy);
+	await fresh.emit("session_tree");
+	assert.deepEqual(fresh.widget(), h.widget());
+	await fresh.menu("Settings", "Show widget", undefined);
+	assert.equal(fresh.widget(), undefined);
+	await fresh.emit("session_compact");
+	assert.equal(fresh.widget(), undefined);
+	await fresh.menu("View tasks");
+	assert.match(fresh.screens[1]!.join("\n"), /#1 finished.*#2 open/s);
+
 	await h.emit("session_start");
-	assert.equal(h.widget()?.placement, "aboveEditor");
+	assert.equal(h.widget(), undefined);
 	await h.menu("Settings", "Reset to defaults", true, "Done");
 	assert.equal(h.widget()?.lines.length, 3);
-	assert.deepEqual(h.branch.at(-1), { type: "custom", customType: SETTINGS_ENTRY, data: DEFAULT_SETTINGS });
+	assert.deepEqual(savedSettings(), DEFAULT_SETTINGS);
+	assert.deepEqual(h.branch, [tasks, legacy]);
+	await fresh.emit("session_start");
+	assert.equal(fresh.widget()?.placement, "belowEditor");
+	assert.deepEqual(readdirSync(getAgentDir()), ["todos-settings.json"]);
+});
+
+test("a change preserves other preferences saved while the menu was open", async () => {
+	const h = harness();
+	await h.emit("session_start");
+	const select = h.ctx.ui.select;
+	h.ctx.ui.select = (title, options) => {
+		if (title === "Maximum visible tasks") {
+			writeFileSync(settingsFile(), JSON.stringify({ ...DEFAULT_SETTINGS, placement: "aboveEditor" }));
+		}
+		return select(title, options);
+	};
+	await h.menu("Settings", "Maximum visible tasks", "1", "Done");
+	assert.deepEqual(savedSettings(), { ...DEFAULT_SETTINGS, placement: "aboveEditor", maxRows: 1 });
+	assert.equal(h.widget()?.placement, "aboveEditor");
+});
+
+test("invalid settings warn and use defaults without overwriting the file until confirmed reset", async () => {
+	for (const invalid of ["{", JSON.stringify({ ...DEFAULT_SETTINGS, maxRows: 0 })]) {
+		writeFileSync(settingsFile(), invalid);
+		const h = harness();
+		await h.emit("session_start");
+		assert.match(h.notifications[0]!, /Invalid todo settings/);
+		assert.equal(h.widget()?.lines.length, 3);
+		await h.menu("Settings", "Reset to defaults", false, "Done");
+		assert.equal(readFileSync(settingsFile(), "utf8"), invalid);
+		await h.menu("Settings", "Reset to defaults", true, "Done");
+		assert.deepEqual(savedSettings(), DEFAULT_SETTINGS);
+	}
+});
+
+test("a storage error reports failure and does not apply the unsaved change", async () => {
+	mkdirSync(settingsFile());
+	const h = harness();
+	await h.emit("session_start");
+	await h.menu("Settings", "Show widget", "Done");
+	assert.match(h.notifications.at(-1)!, /Could not save todo settings/);
+	assert.equal(h.widget()?.lines.length, 3);
+	assert.deepEqual(h.branch, [tasks]);
 });
 
 test("changing completed rows leaves the reminder state and all tasks intact", async () => {
@@ -129,7 +192,8 @@ test("changing completed rows leaves the reminder state and all tasks intact", a
 	assert.equal(await h.emit("agent_before_settle"), undefined);
 	await h.menu("Settings", "Completed tasks", "Fill spare rows after open tasks", "Done");
 	assert.equal(h.widget()?.lines.length, 3);
-	assert.equal(h.branch.length, 3);
+	assert.deepEqual(h.branch, [tasks]);
+	assert.equal(savedSettings().completed, "show");
 });
 
 test("reminders can notify without injecting context, stay silent, or request a deduplicated continuation", async () => {
@@ -145,6 +209,10 @@ test("reminders can notify without injecting context, stay silent, or request a 
 	assert.equal(await settle(), undefined);
 	assert.equal(h.notifications.length, 1);
 	await h.menu("Settings", "Unfinished tasks", "Off", "Done");
+	const fresh = harness();
+	await fresh.emit("session_start");
+	assert.equal(await fresh.emit("agent_before_settle"), undefined);
+	assert.deepEqual(fresh.notifications, []);
 	await h.emit("session_start");
 	await h.emit("input");
 	assert.equal(await settle(), undefined);

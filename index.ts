@@ -1,8 +1,9 @@
+import { join } from "node:path";
 import { Type } from "typebox";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { isChildProcess, isMainAgentContext } from "./src/guard.ts";
-import { DEFAULT_SETTINGS, editSettings, restoreSettings, SETTINGS_ENTRY } from "./src/settings.ts";
+import { DEFAULT_SETTINGS, editSettings, loadSettings } from "./src/settings.ts";
 import { applyAction, emptyState, normalizeTodo, reconstructState, settleReminder } from "./src/store.ts";
 import type { Todo, TodoActionName, TodoDetails, TodoParams, TodoState } from "./src/types.ts";
 import { formatTodoBody, statusGlyph, TodoListComponent, TodoWidget, type TodoTheme } from "./src/ui.ts";
@@ -64,6 +65,7 @@ function detailsFor(action: TodoActionName, result: ReturnType<typeof applyActio
 export default function registerTodoExtension(pi: ExtensionAPI): void {
 	// Subagent/runner processes must not expose or write the todo UI.
 	if (isChildProcess()) return;
+	const settingsFile = join(getAgentDir(), "todos-settings.json");
 	let state: TodoState = emptyState();
 	let settings = DEFAULT_SETTINGS;
 	let lastTuiContext: ExtensionContext | undefined;
@@ -105,10 +107,9 @@ export default function registerTodoExtension(pi: ExtensionAPI): void {
 
 	const reconstruct = (ctx: ExtensionContext): void => {
 		if (!isMainAgentContext(ctx)) return;
-		const branch = ctx.sessionManager.getBranch();
-		settings = restoreSettings(branch);
+		settings = loadSettings(settingsFile, ctx.ui);
 		lastSettleReminderSignature = undefined;
-		setState(reconstructState(branch), ctx);
+		setState(reconstructState(ctx.sessionManager.getBranch()), ctx);
 	};
 
 	pi.on("session_start", async (_event, ctx) => reconstruct(ctx));
@@ -229,7 +230,7 @@ export default function registerTodoExtension(pi: ExtensionAPI): void {
 	});
 
 	pi.registerCommand("todos", {
-		description: "View tasks or change todo settings on this branch",
+		description: "View tasks on this branch or change global todo settings",
 		handler: async (_args, ctx) => {
 			if (!isMainAgentContext(ctx) || ctx.mode !== "tui") {
 				ctx.ui.notify("/todos is available only in the main interactive session", "error");
@@ -237,8 +238,7 @@ export default function registerTodoExtension(pi: ExtensionAPI): void {
 			}
 			const choice = await ctx.ui.select("Todos", ["View tasks", "Settings"]);
 			if (choice === "Settings") {
-				await editSettings(ctx.ui, settings, (next) => {
-					pi.appendEntry(SETTINGS_ENTRY, next);
+				await editSettings(ctx.ui, settingsFile, (next) => {
 					if (settings.settle !== next.settle) lastSettleReminderSignature = undefined;
 					settings = next;
 					syncWidget(ctx);

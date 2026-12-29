@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- `/todos` settings now persist in the Pi agent directory across restarts, projects and sessions. Set preferences once after upgrading; legacy branch settings are ignored. Tasks remain branch-local.
+
 ## [0.2.0]
 
 - `/todos` opens a menu. Choose **View tasks** for the full list or **Settings** to customize this branch.

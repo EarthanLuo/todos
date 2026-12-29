@@ -1,6 +1,8 @@
-import type { ExtensionUIContext, SessionEntry, WidgetPlacement } from "@earendil-works/pi-coding-agent";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import type { ExtensionUIContext, WidgetPlacement } from "@earendil-works/pi-coding-agent";
 
-export const SETTINGS_ENTRY = "todos-settings";
 const ROW_LIMIT = 10;
 const completedChoices = {
 	auto: "Only when all tasks fit",
@@ -39,12 +41,39 @@ function isSettings(data: unknown): data is TodoSettings {
 		&& typeof s.settle === "string" && Object.hasOwn(settleChoices, s.settle);
 }
 
-export function restoreSettings(branch: readonly SessionEntry[]): TodoSettings {
-	for (let i = branch.length - 1; i >= 0; i--) {
-		const entry = branch[i];
-		if (entry?.type === "custom" && entry.customType === SETTINGS_ENTRY && isSettings(entry.data)) return entry.data;
+// Missing means defaults; malformed data can be repaired by an explicit change.
+function readSettings(file: string): TodoSettings | undefined {
+	try {
+		const data: unknown = JSON.parse(readFileSync(file, "utf8"));
+		return isSettings(data) ? data : undefined;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return DEFAULT_SETTINGS;
+		if (error instanceof SyntaxError) return undefined;
+		throw error;
+	}
+}
+
+export function loadSettings(file: string, ui: ExtensionUIContext): TodoSettings {
+	try {
+		const saved = readSettings(file);
+		if (saved) return saved;
+		ui.notify(`Invalid todo settings in ${file}. Using defaults.`, "warning");
+	} catch {
+		ui.notify(`Cannot read ${file}. Using default todo settings.`, "warning");
 	}
 	return DEFAULT_SETTINGS;
+}
+
+function saveSettings(file: string, settings: TodoSettings): void {
+	mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+	const temp = `${file}.${randomUUID()}.tmp`;
+	try {
+		writeFileSync(temp, `${JSON.stringify(settings, null, 2)}\n`, { flag: "wx", mode: 0o600 });
+		renameSync(temp, file);
+	} catch (error) {
+		rmSync(temp, { force: true });
+		throw error;
+	}
 }
 
 async function choose<K extends string>(ui: ExtensionUIContext, title: string, options: Record<K, string>): Promise<K | undefined> {
@@ -53,9 +82,11 @@ async function choose<K extends string>(ui: ExtensionUIContext, title: string, o
 	return keys.find(key => options[key] === selected);
 }
 
-export async function editSettings(ui: ExtensionUIContext, current: TodoSettings, save: (next: TodoSettings) => void): Promise<void> {
+export async function editSettings(ui: ExtensionUIContext, file: string, apply: (next: TodoSettings) => void): Promise<void> {
+	let current = loadSettings(file, ui);
+	apply(current);
 	while (true) {
-		const choice = await choose(ui, "Todo settings · current branch", {
+		const choice = await choose(ui, "Todo settings · global", {
 			widget: `Show widget: ${current.showWidget ? "On" : "Off"}`,
 			rows: `Maximum visible tasks: ${current.maxRows}`,
 			position: `Position: ${current.placement === "belowEditor" ? "Below" : "Above"} editor`,
@@ -64,42 +95,51 @@ export async function editSettings(ui: ExtensionUIContext, current: TodoSettings
 			reset: "Reset to defaults",
 			done: "Done",
 		});
-		let next: TodoSettings;
+		let change: Partial<TodoSettings>;
 		switch (choice) {
 			case "widget":
-				next = { ...current, showWidget: !current.showWidget };
+				change = { showWidget: !current.showWidget };
 				break;
 			case "rows": {
 				const value = await ui.select("Maximum visible tasks", Array.from({ length: ROW_LIMIT }, (_, i) => String(i + 1)));
 				if (!value) continue;
-				next = { ...current, maxRows: Number(value) };
+				change = { maxRows: Number(value) };
 				break;
 			}
 			case "position":
-				next = { ...current, placement: current.placement === "belowEditor" ? "aboveEditor" : "belowEditor" };
+				change = { placement: current.placement === "belowEditor" ? "aboveEditor" : "belowEditor" };
 				break;
 			case "completed": {
 				const completed = await choose(ui, "Completed tasks in widget", completedChoices);
 				if (!completed) continue;
-				next = { ...current, completed };
+				change = { completed };
 				break;
 			}
 			case "settle": {
 				const settle = await choose(ui, "When the agent finishes with open tasks", settleChoices);
 				if (!settle) continue;
-				next = { ...current, settle };
+				change = { settle };
 				break;
 			}
 			case "reset":
-				if (!await ui.confirm("Reset todo settings?", "Restore defaults on this branch. Tasks will not change.")) continue;
-				next = DEFAULT_SETTINGS;
+				if (!await ui.confirm("Reset global todo settings?", "Restore defaults for all sessions. Tasks will not change.")) continue;
+				change = DEFAULT_SETTINGS;
 				break;
 			default:
 				return;
 		}
-		if ((Object.keys(DEFAULT_SETTINGS) as (keyof TodoSettings)[]).some(key => next[key] !== current[key])) {
-			save(next);
+		try {
+			// Another Pi window may have changed a different setting while this menu was open.
+			const saved = readSettings(file);
+			const next = { ...(saved ?? DEFAULT_SETTINGS), ...change };
+			if (!saved || (Object.keys(change) as (keyof TodoSettings)[]).some(key => next[key] !== saved[key])) {
+				saveSettings(file, next);
+			}
 			current = next;
+		} catch (error) {
+			ui.notify(`Could not save todo settings: ${String(error)}`, "error");
+			continue;
 		}
+		apply(current);
 	}
 }

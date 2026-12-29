@@ -1,18 +1,18 @@
 # Design Philosophy
 
-> **A tiny, session-native task list that is explicit, branch-safe and shared by the model and the human — with no external state and no extra workflow machinery.**
+> **A tiny, session-native task list that is explicit, branch-safe and shared by the model and the human — with no external task storage and no extra workflow machinery.**
 
 ## Core principles
 
-### 1. Session history is the source of truth
+### 1. Session history is the source of truth for tasks
 
 Todo state must never live in a hidden file, database or global cache.
 
 - Every tool result carries the complete canonical state snapshot in `details`.
 - Current state is reconstructed by replaying the latest `todo` tool result on the current session branch.
 - Branching, forking, undo and session resume therefore keep the correct list automatically.
-- In-memory state is only a cache of the current branch; nothing is written outside the session.
-- Store preferences separately in `todos-settings` custom entries. Restore the latest valid settings on the current branch, or defaults when absent. Settings never enter the model context or modify task snapshots.
+- In-memory task state is only a cache of the current branch; no tasks are written outside the session.
+- Personal preferences belong to the user, not the conversation. Store them in `todos-settings.json` in Pi's agent directory. Never import preferences from session history or include them in task snapshots or model context.
 
 ### 2. One canonical schema, minimal actions
 
@@ -55,7 +55,7 @@ A todo list is an operator-visible control surface, not child-agent bookkeeping.
 ### 6. Code size and UI surface must earn their keep
 
 - Keep the reducer independent of the settings menu and rendering code.
-- No background timers, daemons, watchers or external storage.
+- No background timers, daemons, watchers or external task storage.
 - Keep the widget and `/todos` components simple and cache only rendered lines per width.
 - Add features only when they improve task tracking, not because a todo app usually has them.
 
