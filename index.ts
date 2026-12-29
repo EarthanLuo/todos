@@ -2,6 +2,7 @@ import { Type } from "typebox";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { isChildProcess, isMainAgentContext } from "./src/guard.ts";
+import { DEFAULT_SETTINGS, editSettings, restoreSettings, SETTINGS_ENTRY } from "./src/settings.ts";
 import { applyAction, emptyState, normalizeTodo, reconstructState, settleReminder } from "./src/store.ts";
 import type { Todo, TodoActionName, TodoDetails, TodoParams, TodoState } from "./src/types.ts";
 import { formatTodoBody, statusGlyph, TodoListComponent, TodoWidget, type TodoTheme } from "./src/ui.ts";
@@ -64,6 +65,7 @@ export default function registerTodoExtension(pi: ExtensionAPI): void {
 	// Subagent/runner processes must not expose or write the todo UI.
 	if (isChildProcess()) return;
 	let state: TodoState = emptyState();
+	let settings = DEFAULT_SETTINGS;
 	let lastTuiContext: ExtensionContext | undefined;
 	let lastSettleReminderSignature: string | undefined;
 	const stateListeners = new Set<() => void>();
@@ -84,13 +86,14 @@ export default function registerTodoExtension(pi: ExtensionAPI): void {
 	const syncWidget = (ctx: ExtensionContext | undefined): void => {
 		const ui = tuiContext(ctx);
 		if (!ui) return;
-		if (state.todos.length === 0) {
-			ui.ui.setWidget(WIDGET_KEY, undefined, { placement: "belowEditor" });
+		if (!settings.showWidget || state.todos.length === 0) {
+			ui.ui.setWidget(WIDGET_KEY, undefined);
 			return;
 		}
 		const snapshot = state.todos.map((todo) => ({ ...todo }));
-		ui.ui.setWidget(WIDGET_KEY, (_tui, theme) => new TodoWidget(snapshot, theme as unknown as TodoTheme), {
-			placement: "belowEditor",
+		const options = settings;
+		ui.ui.setWidget(WIDGET_KEY, (_tui, theme) => new TodoWidget(snapshot, theme as unknown as TodoTheme, options), {
+			placement: options.placement,
 		});
 	};
 
@@ -102,9 +105,10 @@ export default function registerTodoExtension(pi: ExtensionAPI): void {
 
 	const reconstruct = (ctx: ExtensionContext): void => {
 		if (!isMainAgentContext(ctx)) return;
-		tuiContext(ctx);
+		const branch = ctx.sessionManager.getBranch();
+		settings = restoreSettings(branch);
 		lastSettleReminderSignature = undefined;
-		setState(reconstructState(ctx.sessionManager.getBranch()), ctx);
+		setState(reconstructState(branch), ctx);
 	};
 
 	pi.on("session_start", async (_event, ctx) => reconstruct(ctx));
@@ -114,7 +118,8 @@ export default function registerTodoExtension(pi: ExtensionAPI): void {
 		lastSettleReminderSignature = undefined;
 	});
 
-	pi.on("agent_before_settle", async (event) => {
+	pi.on("agent_before_settle", async (event, ctx) => {
+		if (!isMainAgentContext(ctx) || settings.settle === "off") return;
 		const reminder = settleReminder(state.todos);
 		if (!reminder) {
 			lastSettleReminderSignature = undefined;
@@ -122,6 +127,11 @@ export default function registerTodoExtension(pi: ExtensionAPI): void {
 		}
 		if (reminder.signature === lastSettleReminderSignature) return;
 		lastSettleReminderSignature = reminder.signature;
+		if (settings.settle === "notify") {
+			const hint = ctx.mode === "tui" ? " Open /todos to review them." : "";
+			ctx.ui.notify(`You have unfinished todos.${hint}`, "info");
+			return;
+		}
 		return {
 			entries: [
 				...event.entries,
@@ -219,12 +229,23 @@ export default function registerTodoExtension(pi: ExtensionAPI): void {
 	});
 
 	pi.registerCommand("todos", {
-		description: "Show all todos on the current branch",
+		description: "View tasks or change todo settings on this branch",
 		handler: async (_args, ctx) => {
 			if (!isMainAgentContext(ctx) || ctx.mode !== "tui") {
 				ctx.ui.notify("/todos is available only in the main interactive session", "error");
 				return;
 			}
+			const choice = await ctx.ui.select("Todos", ["View tasks", "Settings"]);
+			if (choice === "Settings") {
+				await editSettings(ctx.ui, settings, (next) => {
+					pi.appendEntry(SETTINGS_ENTRY, next);
+					if (settings.settle !== next.settle) lastSettleReminderSignature = undefined;
+					settings = next;
+					syncWidget(ctx);
+				});
+				return;
+			}
+			if (choice !== "View tasks") return;
 			await ctx.ui.custom<void>((tui, theme, _kb, done) => new TodoListComponent(
 				() => state.todos.map((todo) => ({ ...todo })),
 				theme as unknown as TodoTheme,

@@ -12,6 +12,7 @@ Todo state must never live in a hidden file, database or global cache.
 - Current state is reconstructed by replaying the latest `todo` tool result on the current session branch.
 - Branching, forking, undo and session resume therefore keep the correct list automatically.
 - In-memory state is only a cache of the current branch; nothing is written outside the session.
+- Store preferences separately in `todos-settings` custom entries. Restore the latest valid settings on the current branch, or defaults when absent. Settings never enter the model context or modify task snapshots.
 
 ### 2. One canonical schema, minimal actions
 
@@ -38,22 +39,22 @@ State changes belong in a pure reducer, not scattered through tool handlers and 
 The human must see what the model sees, with no hidden bookkeeping.
 
 - The tool returns a concise text result, plus the full state snapshot in `details`.
-- The live widget below the editor shows progress, count, current item and bounded item list.
-- `/todos` opens the full current-branch list for inspection.
-- Before the run settles, open items append one hidden reminder and continue once so the model can reconcile the list. A reminder repeats only after the open set changes or a new human input arrives.
-- The widget bounds long lists to four task rows, keeping the current task and newest open items rather than an oldest-first prefix. The hidden count shares the progress header so it never displaces a task.
+- By default the live widget below the editor shows progress, count, current item and a bounded list.
+- The full list shows every todo on the current branch, including those omitted from the widget.
+- By default, open items trigger a hidden reminder and request one continuation before the run settles. The operator can choose a notification instead, or turn reminders off. Do not repeat a reminder for the same open set until new input, branch reconstruction or a change of reminder mode.
+- The widget defaults to four task rows. Keep the current task and newest open items ahead of completed items when space runs out. The hidden count shares the progress header so it never displaces a task.
 
 ### 5. Main agent only
 
 A todo list is an operator-visible control surface, not child-agent bookkeeping.
 
 - Child/subagent processes (`PI_SUBAGENT_CHILD=1`) do not register the extension.
-- The tool, `/todos` command and widget require the visible main session (`hasUI` in `tui` or `rpc` mode).
+- The tool requires a visible main session (`hasUI` in `tui` or `rpc` mode). The `/todos` menu and widget require the main TUI.
 - Child sessions that can load extensions receive an explicit error from `todo` and cannot mutate main state.
 
 ### 6. Code size and UI surface must earn their keep
 
-- One reducer file, one small UI file, one extension entry.
+- Keep the reducer independent of the settings menu and rendering code.
 - No background timers, daemons, watchers or external storage.
 - Keep the widget and `/todos` components simple and cache only rendered lines per width.
 - Add features only when they improve task tracking, not because a todo app usually has them.
@@ -63,3 +64,16 @@ A todo list is an operator-visible control surface, not child-agent bookkeeping.
 - Every `todo` result writes the complete state snapshot, including failed actions, so branch replay remains deterministic and no todo is silently dropped.
 - Errors explain what was missing or unknown and preserve the previous list, including legacy `{ done }` snapshots and `status: "done"` inputs.
 - Clearing resets the list and IDs deliberately; item snapshots remain inspectable in session history.
+
+### 8. One slash command, menu first
+
+- Register exactly one user-facing slash command: `/todos`. It must open an action menu even when only one action is available.
+- Run a feature only after the user selects its menu item, such as **View tasks**. Add new features to this menu, not as separate slash commands, aliases or subcommands that bypass it.
+- Opening, navigating or dismissing the menu must not change todo state.
+- This rule governs human commands only. The model calls the `todo` tool directly, and the widget remains a passive view.
+
+### 9. Make calls inspectable without granting execution
+
+- Keep `todo` results self-contained so an optional inspector can reconstruct successes, failures and state changes from the current branch. Do not maintain a second log.
+- Keep transitions reproducible with the pure reducer on a copy of the pre-call state. Inspection and simulation must never write to the live list or bypass the main-session guards.
+- General debugging belongs in a separate, optional extension, not in `/todos`. `todos` must work without it. Separating extensions does not isolate process permissions.

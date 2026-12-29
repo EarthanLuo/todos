@@ -1,4 +1,5 @@
 import { matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
+import { DEFAULT_SETTINGS, type TodoSettings } from "./settings.ts";
 import type { Todo, TodoStatus } from "./types.ts";
 
 export interface TodoTheme {
@@ -7,7 +8,7 @@ export interface TodoTheme {
 	strikethrough(text: string): string;
 }
 
-const WIDGET_MAX_VISIBLE = 4;
+type WidgetOptions = Pick<TodoSettings, "maxRows" | "completed">;
 
 export function sanitizeDisplayText(text: string): string {
 	return text.replace(/[\r\n\t]+/g, " ").replace(/[\x00-\x1f\x7f]/g, "");
@@ -34,12 +35,16 @@ function row(theme: TodoTheme, connector: string, todo: Todo, withId = false): s
 	return `${theme.fg("borderMuted", connector)} ${statusGlyph(todo, theme)} ${id}${formatTodoBody(todo, theme)}`;
 }
 
-function selectVisibleTodos(todos: readonly Todo[]): Todo[] {
-	const open = todos.filter((todo) => todo.status !== "completed");
-	const chosen = new Set<Todo>(open.filter((todo) => todo.status === "in_progress").slice(0, WIDGET_MAX_VISIBLE));
-	for (let index = open.length - 1; chosen.size < WIDGET_MAX_VISIBLE && index >= 0; index--) {
-		const todo = open[index];
-		if (todo && todo.status !== "in_progress") chosen.add(todo);
+function selectVisibleTodos(todos: readonly Todo[], { maxRows, completed }: WidgetOptions): readonly Todo[] {
+	if (todos.length <= maxRows && completed !== "hide") return todos;
+	const chosen = new Set<Todo>();
+	const priority: TodoStatus[] = ["in_progress", "pending"];
+	if (completed === "show") priority.push("completed");
+	for (const status of priority) {
+		for (let i = todos.length - 1; i >= 0 && chosen.size < maxRows; i--) {
+			const todo = todos[i]!;
+			if (todo.status === status) chosen.add(todo);
+		}
 	}
 	return todos.filter((todo) => chosen.has(todo));
 }
@@ -48,12 +53,14 @@ function selectVisibleTodos(todos: readonly Todo[]): Todo[] {
 export class TodoWidget {
 	private readonly todos: Todo[];
 	private readonly theme: TodoTheme;
+	private readonly options: WidgetOptions;
 	private cachedWidth?: number;
 	private cachedLines?: string[];
 
-	constructor(todos: Todo[], theme: TodoTheme) {
+	constructor(todos: Todo[], theme: TodoTheme, options: WidgetOptions = DEFAULT_SETTINGS) {
 		this.todos = todos;
 		this.theme = theme;
+		this.options = options;
 	}
 
 	render(width: number): string[] {
@@ -62,9 +69,9 @@ export class TodoWidget {
 		const total = this.todos.length;
 		const done = this.todos.filter((todo) => todo.status === "completed").length;
 		const complete = total > 0 && done === total;
-		const truncated = total > WIDGET_MAX_VISIBLE;
-		const visible = truncated ? (complete ? [] : selectVisibleTodos(this.todos)) : this.todos;
-		const overflow = truncated && !complete ? theme.fg("dim", ` · +${total - visible.length} more · /todos`) : "";
+		const visible = selectVisibleTodos(this.todos, this.options);
+		const summary = complete && visible.length === 0;
+		const overflow = visible.length < total && !summary ? theme.fg("dim", ` · +${total - visible.length} more · /todos`) : "";
 		const lines: string[] = [
 			`${theme.fg(complete ? "success" : "accent", "●")} ${theme.fg("text", "Todos")} ${theme.fg("muted", `(${done}/${total})`)}${overflow}`,
 		];
@@ -73,7 +80,7 @@ export class TodoWidget {
 			const isLast = index === visible.length - 1;
 			lines.push(row(theme, isLast ? "└" : "├", todo));
 		}
-		if (truncated && complete) {
+		if (summary) {
 			lines.push(`${theme.fg("borderMuted", "└")} ${theme.fg("success", `✓ All ${total} completed`)}${theme.fg("dim", " · /todos")}`);
 		}
 		this.cachedWidth = width;

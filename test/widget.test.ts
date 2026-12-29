@@ -80,6 +80,24 @@ test("four items show every task with no overflow", () => {
 	]);
 });
 
+test("completed rows can fill spare space but never displace open work", () => {
+	const todos = [todo(1, "old", "completed"), todo(2, "working", "in_progress"), todo(3, "recent", "completed"), todo(4, "next", "pending")];
+	const widget = (maxRows: number) => new TodoWidget(todos, plainTheme, { maxRows, completed: "show" }).render(120);
+	assert.deepEqual(widget(1), [" ● Todos (2/4) · +3 more · /todos", " └ ◐ working"]);
+	assert.deepEqual(widget(3), [" ● Todos (2/4) · +1 more · /todos", " ├ ◐ working", " ├ ✓ recent", " └ ○ next"]);
+});
+
+test("hiding completed rows keeps progress and a completion summary for short lists", () => {
+	const options = { maxRows: 4, completed: "hide" } as const;
+	const done = todo(1, "finished", "completed");
+	assert.deepEqual(new TodoWidget([done, todo(2, "next", "pending")], plainTheme, options).render(120), [
+		" ● Todos (1/2) · +1 more · /todos", " └ ○ next",
+	]);
+	assert.deepEqual(new TodoWidget([done], plainTheme, options).render(120), [
+		" ● Todos (1/1)", " └ ✓ All 1 completed · /todos",
+	]);
+});
+
 test("13 completed items show the all-completed line with no item rows", () => {
 	const todos = Array.from({ length: 13 }, (_, index) => todo(index + 1, `done-${index + 1}`, "completed"));
 	const lines = render(todos);

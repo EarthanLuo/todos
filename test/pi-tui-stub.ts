@@ -1,3 +1,5 @@
+export class Text {}
+
 export function matchesKey(data: string, key: string): boolean {
 	if (key === "escape") return data === "\x1b";
 	if (key === "ctrl+c") return data === "\x03";
